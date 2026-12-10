@@ -15,7 +15,7 @@
 #   - on a push that changes docs/, tools/ or this file
 #   - when you press Run workflow on the Actions page
 #
-# A run takes about four minutes. The site is published only when every test
+# A run takes about two minutes. The site is published only when every test
 # passes.
 name: Publish CTF Terminal
 

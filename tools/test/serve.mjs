@@ -12,8 +12,10 @@ const TYPES = {
     ".txt": "text/plain; charset=utf-8", ".png": "image/png", ".ico": "image/x-icon", ".ttf": "font/ttf", ".woff2": "font/woff2",
 };
 
-/** Start the server. Gives { base, close }. */
+/** Start the server. Gives { base, close }. A web address in place of a
+    folder tests the site that is already published there. */
 export async function serve(site) {
+    if (/^https?:\/\//.test(site)) return { base: site.endsWith("/") ? site : site + "/", close() {} };
     const server = http.createServer(async (req, res) => {
         try {
             let path = decodeURIComponent(new URL(req.url, "http://x").pathname);

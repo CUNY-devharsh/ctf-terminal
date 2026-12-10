@@ -4,17 +4,16 @@
    This test asks the page for those values and compares them with the values
    the terminal uses when you give no options. Same values, same results.
 
-   Run: node tools/test/gui-defaults.test.mjs SITE_FOLDER */
+   Run: node tools/test/gui-defaults.test.mjs SITE_FOLDER
+   A web address in place of the folder tests the published site. */
 
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { serve, launch } from "./serve.mjs";
 
 const site = process.argv[2];
-if (!site) { console.error("usage: node tools/test/gui-defaults.test.mjs SITE_FOLDER"); process.exit(2); }
-const build = JSON.parse(await readFile(join(site, "cyberchef", "build.json"), "utf8"));
+if (!site) { console.error("usage: node tools/test/gui-defaults.test.mjs SITE_FOLDER_OR_ADDRESS"); process.exit(2); }
 const { base, close } = await serve(site);
+const build = await (await fetch(`${base}cyberchef/build.json`)).json();
 const browser = await launch(chromium);
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 

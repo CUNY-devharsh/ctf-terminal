@@ -87,7 +87,24 @@ node tools/test/gui-defaults.test.mjs SITE
 - `browser.test.mjs`: the built site in Chrome. Known answers, every operation run once as a command, and the page used the way a person uses it: typing, Tab, Ctrl+C, the panel, the editor, the viewer, files in and out, a reload.
 - `gui-defaults.test.mjs`: asks the CyberChef page for the starting option values of every operation and compares them with the terminal's.
 
-The browser tests use the Chrome on the computer through `playwright-core`. Install the test tools with `npm ci` in `tools/`.
+The browser tests use the Chrome on the computer through `playwright-core`. Install the test tools with `npm ci` in `tools/`. Both browser tests also take a web address in place of the folder, to test the published site:
+
+```
+node tools/test/browser.test.mjs https://cuny-devharsh.github.io/ctf-terminal/
+```
+
+## What was tested
+
+On December 10, 2026, on the published site, in headless Chrome 153 on Linux:
+
+- The terminal was ready 1.8 seconds after the page opened.
+- `browser.test.mjs` passed all 121 checks.
+- Every operation ran once as a command with its starting options, on up to 12 sample inputs: plain text, hex, Base64, a number, JSON, a web address, an IP range, a date, a PNG image, and gzip, zip and tar files. Of the 504 operations run, 384 gave a result. The other 120 need a key, a crib or a special input, and each said so. None hung. The two operations that contact a web address, HTTP request and DNS over HTTPS, were not run.
+- `gui-defaults.test.mjs` compared 1,294 starting option values of the 506 operations with the CyberChef page. 1,292 are the same. The other two are faults of the CyberChef 11.7.0 page itself, which shows `undefined` in Rison Decode and `[object Object]` in Automated Validation Test Op. The terminal uses the values that were meant.
+
+The workflow runs the same four tests in Chrome on GitHub's machine before it publishes. Its first run passed in 1 minute 31 seconds.
+
+Not tested: Firefox, Safari, phones (only the layout at phone width was checked), and screen readers.
 
 ## Known limits
 

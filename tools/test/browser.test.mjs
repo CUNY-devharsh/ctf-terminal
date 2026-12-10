@@ -3,6 +3,7 @@
    and use the page the way a person does.
 
    Run: node tools/test/browser.test.mjs SITE_FOLDER [--shots FOLDER]
+   A web address in place of the folder tests the published site.
    Uses the Chrome installed on the computer. Set CHROME_PATH to choose one. */
 
 import { mkdir, writeFile } from "node:fs/promises";

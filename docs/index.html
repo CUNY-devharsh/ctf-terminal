@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CTF Terminal: every CyberChef operation as a command, in your browser</title>
+<title>CTF Terminal: 650 commands, every CyberChef operation among them, in your browser</title>
 <meta name="description" content="A terminal in your browser with the everyday Linux commands and every CyberChef operation as a command, for capture the flag games and labs. No account, no install, nothing sent to a server.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
@@ -93,14 +93,14 @@
     <dl class="vm-facts">
       <div><dt>What it is</dt><dd>A shell written in JavaScript, with a file system kept in this browser. It is not a Linux machine. It starts at once and it is fast.</dd></div>
       <div><dt>CyberChef</dt><dd>Every operation of <a href="https://github.com/gchq/CyberChef" target="_blank" rel="noopener">CyberChef</a> <span id="fact-version"></span> is a command. <code>From Base64</code> is <code>from-base64</code>. The options have the names CyberChef shows. CyberChef itself does the work, unchanged, in the background.</dd></div>
-      <div><dt>Everyday commands</dt><dd><code>ls</code>, <code>cat</code>, <code>grep</code>, <code>sort</code>, <code>cut</code>, <code>tr</code>, <code>sed</code>, <code>awk</code>, <code>xxd</code>, <code>strings</code>, <code>base64</code>, <code>find</code>, <code>file</code> and about ninety more, with pipes, redirection, variables, loops and functions. Type <code>commands</code>.</dd></div>
+      <div><dt>650 commands</dt><dd>506 are the CyberChef operations. The other 144 are everyday commands such as <code>ls</code>, <code>cat</code>, <code>grep</code>, <code>sed</code>, <code>awk</code>, <code>xxd</code>, <code>diff</code> and <code>dd</code>, and tools for capture the flag work such as <code>xortool</code>, <code>pngcheck</code>, <code>factor</code>, <code>binwalk</code> and <code>zbarimg</code>. The shell has pipes, redirection, variables, loops and functions. Type <code>commands</code>.</dd></div>
       <div><dt>What it cannot do</dt><dd>Run Linux programs. There is no <code>nmap</code>, <code>gdb</code>, <code>python</code> or network. For those, use a Kali machine from <a href="/cyber-labs/">Cyber Labs</a>.</dd></div>
       <div><dt>Your files</dt><dd>Files stay in this browser on this computer, and are here again on your next visit. A private window forgets them. Send a file brings one in and Get a file saves one to your downloads. You can also drop a file on the terminal.</dd></div>
       <div><dt>Privacy</dt><dd>The page loads its own files and nothing else. Your files and your commands stay on this computer. Four commands contact a web address when you run them, because that is their job: <code>curl</code>, <code>wget</code>, <code>http-request</code> and <code>dns-over-https</code>.</dd></div>
       <div><dt>Recipes</dt><dd>Type <code>recipe</code> to see your last commands as a CyberChef recipe. The CyberChef page button opens the same recipe and input in CyberChef. Run a recipe saved from CyberChef with <code>chef -r</code>.</dd></div>
       <div><dt>Keys</dt><dd>Tab completes names. Up and Down recall commands. Ctrl+R searches them. Ctrl+C stops a command. Select text and press Ctrl+C to copy, Ctrl+V to paste. On a Mac, use Cmd.</dd></div>
     </dl>
-    <p class="vm-small">CyberChef is by GCHQ, under the <a href="cyberchef/LICENSE-CyberChef.txt">Apache License 2.0</a>, Crown Copyright. The terminal on this page is xterm.js, under the <a href="xterm/LICENSE-xterm.txt">MIT license</a>. Kali Linux is a trademark of OffSec. This page is a course resource. It is not an official website of LaGuardia Community College or CUNY, and it is not affiliated with or endorsed by GCHQ or OffSec.</p>
+    <p class="vm-small">CyberChef is by GCHQ, under the <a href="cyberchef/LICENSE-CyberChef.txt">Apache License 2.0</a>, Crown Copyright. The terminal on this page is xterm.js, under the <a href="xterm/LICENSE-xterm.txt">MIT license</a>. Commands that carry the name of another program, such as <code>xortool</code> or <code>7z</code>, are small tools made for this page, not those programs. Kali Linux is a trademark of OffSec. This page is a course resource. It is not an official website of LaGuardia Community College or CUNY, and it is not affiliated with or endorsed by GCHQ or OffSec.</p>
   </section>
 </main>
 

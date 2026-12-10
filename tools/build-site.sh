@@ -41,8 +41,13 @@ echo "$CYBERCHEF_SHA256  $ZIP" | sha256sum -c -
 rm -rf "$SITE/cyberchef"
 mkdir -p "$SITE/cyberchef"
 unzip -q "$ZIP" -d "$SITE/cyberchef"
-# GitHub Pages compresses files itself. The packed copies are not needed.
-find "$SITE/cyberchef" \( -name '*.br' -o -name '*.gz' \) -delete
+# GitHub Pages compresses files itself, so the packed copies of other files
+# are not needed. A .gz file that is not a copy stays: the language data of
+# the text recognition operation is one.
+find "$SITE/cyberchef" \( -name '*.br' -o -name '*.gz' \) -print0 | while IFS= read -r -d '' packed; do
+  if [ -e "${packed%.*}" ]; then rm "$packed"; fi
+done
+rm -f "$SITE/cyberchef/index.html.br" "$SITE/cyberchef/index.html.gz"
 
 echo "== 4/5 the list of operations of the same version"
 (cd "$WORK" && npm pack --silent "cyberchef@$CYBERCHEF_VERSION" >/dev/null && mkdir chefpkg && tar xzf cyberchef-*.tgz -C chefpkg)

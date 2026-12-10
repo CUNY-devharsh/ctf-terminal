@@ -1,6 +1,6 @@
 # CTF Terminal
 
-A terminal in your browser for capture the flag games and labs. It has the everyday Linux commands and every CyberChef operation as a command. There is nothing to install and no account.
+A terminal in your browser for capture the flag games and labs. It has 650 commands: every CyberChef operation, the everyday Linux commands, and tools for capture the flag work. There is nothing to install and no account.
 
 Open it: https://cuny-devharsh.github.io/ctf-terminal/
 
@@ -19,9 +19,11 @@ grep -o 'token=[^ ]*' samples/access.log | cut -d = -f 2- | from-base64
 for k in 1 2 3; do rot13 $k -s abc; echo; done
 ```
 
-- Every operation of CyberChef 11.7.0 is a command, 506 in all. From Base64 is `from-base64`, XOR Brute Force is `xor-brute-force`. The options have the names CyberChef shows: `rot13 --amount 5`, `xor --key utf8:secret`.
+- 650 commands. Type `commands` to list the 144 that are not CyberChef operations, and `ops` for the 506 that are.
+- Every operation of CyberChef 11.7.0 is a command. From Base64 is `from-base64`, XOR Brute Force is `xor-brute-force`. The options have the names CyberChef shows: `rot13 --amount 5`, `xor --key utf8:secret`.
 - `ops WORD` finds an operation, `man NAME` shows its help, and the Operations panel beside the terminal lists them all.
-- 108 everyday commands: `ls cd cat echo grep sort uniq cut tr sed awk head tail wc xxd strings base64 find file md5sum sha256sum gunzip unzip tar` and more. Type `commands`.
+- Everyday commands: `ls cd cat echo grep sort uniq cut tr sed awk head tail wc xxd strings base64 find file diff cmp dd less md5sum sha256sum shasum gunzip unzip tar 7z` and more.
+- Tools for capture the flag work: `xortool` guesses a repeating XOR key, `pngcheck` checks PNG chunks and finds a changed picture size, `factor` splits numbers into primes, `binwalk` and `exiftool` look inside files, `zbarimg` reads QR codes, `tesseract` reads the text in a picture, `hashid` names a hash, `ndisasm` turns x86 machine code into assembly, `readelf` shows the parts of a Linux program file.
 - A shell with pipes, redirection, variables, `$(command)`, arithmetic on numbers of any size, loops, `if`, functions, history and Tab completion.
 - Files stay in the browser and are there on the next visit. Send a file in with the toolbar, a drop on the terminal, or `upload`. Get one back with the toolbar or `download FILE`. Edit one with `edit FILE`.
 - `recipe` shows your last commands as a CyberChef recipe. The CyberChef page button opens that recipe and its input in CyberChef, which is part of the site. `chef -r 'RECIPE'` runs a recipe saved from CyberChef.
@@ -59,7 +61,7 @@ tools/test/           the tests
 
 The site is this repository's `docs/` folder plus two outside programs that the build fetches:
 
-1. **CyberChef**, as GCHQ publishes it: the official web build of release 11.7.0, checked against its SHA-256. It is not changed. The build takes CyberChef's recipe worker out of `assets/main.js`, where the official build keeps it as a text constant, and writes it unchanged to `cyberchef/ChefWorker.js`. The terminal starts that worker and sends it the same messages the CyberChef page sends. No CyberChef code is copied into the files of this project. The list of operations and their options comes from the npm package of the same version.
+1. **CyberChef**, as GCHQ publishes it: the official web build of release 11.7.0, checked against its SHA-256. It is not changed. The build leaves out the packed copies of files (`.br` and `.gz`) and keeps everything else, also the language data of the text recognition operation. The build takes CyberChef's recipe worker out of `assets/main.js`, where the official build keeps it as a text constant, and writes it unchanged to `cyberchef/ChefWorker.js`. The terminal starts that worker from a blob address, as the CyberChef page does, and sends it the same messages the CyberChef page sends. No CyberChef code is copied into the files of this project. The list of operations and their options comes from the npm package of the same version.
 2. **xterm.js**, the terminal on the page, from npm.
 
 Build and try it on your computer:
@@ -77,14 +79,16 @@ To move to a newer CyberChef, change the version, the file name and the SHA-256 
 
 ```
 node tools/test/shell.test.mjs
+node tools/test/extra.test.mjs
 node tools/test/chef-ops.test.mjs SITE/cyberchef/OperationConfig.json SITE/cyberchef/Categories.json
 node tools/test/browser.test.mjs SITE
 node tools/test/gui-defaults.test.mjs SITE
 ```
 
 - `shell.test.mjs`: the shell and the everyday commands, 124 checks.
+- `extra.test.mjs`: the terminal's own tools for capture the flag work, 41 checks.
 - `chef-ops.test.mjs`: every operation gets a command name, option names, starting values and a help page, 52 checks.
-- `browser.test.mjs`: the built site in Chrome. Known answers, every operation run once as a command, and the page used the way a person uses it: typing, Tab, Ctrl+C, the panel, the editor, the viewer, files in and out, a reload.
+- `browser.test.mjs`: the built site in Chrome. The count of 650 commands, known answers, every operation run once as a command, and the page used the way a person uses it: typing, Tab, Ctrl+C, the panel, the editor, the viewer, files in and out, a reload.
 - `gui-defaults.test.mjs`: asks the CyberChef page for the starting option values of every operation and compares them with the terminal's.
 
 The browser tests use the Chrome on the computer through `playwright-core`. Install the test tools with `npm ci` in `tools/`. Both browser tests also take a web address in place of the folder, to test the published site:
@@ -97,18 +101,21 @@ node tools/test/browser.test.mjs https://cuny-devharsh.github.io/ctf-terminal/
 
 On December 10, 2026, on the published site, in headless Chrome 153 on Linux:
 
-- The terminal was ready 1.8 seconds after the page opened.
-- `browser.test.mjs` passed all 121 checks.
-- Every operation ran once as a command with its starting options, on up to 12 sample inputs: plain text, hex, Base64, a number, JSON, a web address, an IP range, a date, a PNG image, and gzip, zip and tar files. Of the 504 operations run, 384 gave a result. The other 120 need a key, a crib or a special input, and each said so. None hung. The two operations that contact a web address, HTTP request and DNS over HTTPS, were not run.
+- The terminal was ready about two seconds after the page opened.
+- `browser.test.mjs` passed all 153 checks.
+- Every operation ran once as a command with its starting options, on up to 12 sample inputs: plain text, hex, Base64, a number, JSON, a web address, an IP range, a date, a PNG image, and gzip, zip and tar files. Of the 504 operations run, at least 384 gave a result. The others need a key, a crib or a special input, and each said so. None hung, and none failed because the site lacked a file. The two operations that contact a web address, HTTP request and DNS over HTTPS, were not run.
+- The operations that load files while they run were checked on their own: Optical Character Recognition read the words in a picture, Add Text To Image drew on one, and Generate RSA Key Pair made a key.
 - `gui-defaults.test.mjs` compared 1,294 starting option values of the 506 operations with the CyberChef page. 1,292 are the same. The other two are faults of the CyberChef 11.7.0 page itself, which shows `undefined` in Rison Decode and `[object Object]` in Automated Validation Test Op. The terminal uses the values that were meant.
 
-The workflow runs the same four tests in Chrome on GitHub's machine before it publishes. Its first run passed in 1 minute 31 seconds.
+The workflow runs the same tests in Chrome on GitHub's machine before it publishes. A run takes about two minutes.
 
 Not tested: Firefox, Safari, phones (only the layout at phone width was checked), and screen readers.
 
 ## Known limits
 
-- Eleven operations share a name with an everyday command and are reached through `chef`: `chef gunzip`, `chef gzip`, `chef head`, `chef return`, `chef sleep`, `chef sort`, `chef strings`, `chef tail`, `chef tar`, `chef unzip`, `chef zip`.
+- Twelve operations share a name with an everyday command. The operation is then the command `chef-NAME`: `chef-diff`, `chef-gunzip`, `chef-gzip`, `chef-head`, `chef-return`, `chef-sleep`, `chef-sort`, `chef-strings`, `chef-tail`, `chef-tar`, `chef-unzip`, `chef-zip`.
+- Some commands carry the names of well-known programs, such as `xortool`, `pngcheck`, `binwalk`, `exiftool`, `zbarimg`, `tesseract`, `7z`, `ndisasm` and `readelf`, so that students find them. They are small tools written for this terminal, or they hand the work to a CyberChef operation. They are not those programs, they share no code with them, and they know only a few of their options.
+- `factor` gives up after ten seconds on a number whose prime factors are all large, and says what is left.
 - CyberChef turns a text result into bytes by its own rule: one byte for each letter when all letters fit in one byte, UTF-8 otherwise. The screen shows both the right way. A file made with `>` holds the bytes CyberChef gave.
 - A few operations can run for a very long time on some inputs, as they do in CyberChef. Ctrl+C stops them.
 - `curl` and `wget` can fetch only what the browser allows a page to fetch from another site.

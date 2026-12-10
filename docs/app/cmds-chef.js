@@ -20,7 +20,9 @@ export const HELP = `This terminal runs in your browser. Your files and commands
 It has two kinds of commands.
 
 1. Everyday commands, as on Kali: ls cd cat echo grep sort uniq cut tr sed awk
-   head tail wc xxd strings base64 find file and more. Type: commands
+   head tail wc xxd strings base64 find file diff dd and more. Type: commands
+   Some are made for capture the flag work: xortool, pngcheck, factor, zbarimg,
+   tesseract, binwalk, exiftool, hashid, 7z.
 
 2. Every CyberChef operation, as a command. From Base64 is from-base64,
    XOR Brute Force is xor-brute-force, AES Decrypt is aes-decrypt.
@@ -30,6 +32,7 @@ Read its help          man from-base64     from-base64 --help
 Run it on text         from-base64 -s 'aGVsbG8='
 Run it on a file       from-base64 < secret.txt      from-base64 -i secret.txt
 Chain operations       cat secret.txt | from-hex | gunzip | rot13
+Same name twice        sort is the Linux command, chef-sort is the operation
 Let CyberChef guess    magic -s 'aGVsbG8gd29ybGQ='
 Save the result        from-base64 < in.txt > out.bin       or -o out.bin
 See the last recipe    recipe              open it in CyberChef: cyberchef
@@ -156,7 +159,7 @@ export function registerChef(sh, registry, engine, host) {
         const hint = () => { if (alone) io.err.write(paint({ tty: io.err.tty }, DIM, "There was no input. Give some with -s 'TEXT', with -i FILE or < FILE, or through a pipe.") + "\n"); };
         if (run.failed) {
             const op = infoOf(steps[run.at]);
-            io.err.write(paint({ tty: io.err.tty }, RED, `${op ? op.slug : label}: ${run.message}`) + "\n");
+            io.err.write(paint({ tty: io.err.tty }, RED, `${op ? op.command || op.slug : label}: ${run.message}`) + "\n");
             hint();
             return 1;
         }
@@ -247,7 +250,7 @@ export function registerChef(sh, registry, engine, host) {
     const runOp = async (op, c, argv) => {
         const parsed = parseArgs(op, argv);
         if (parsed.help) { c.out(manPage(op, c.cols)); return 0; }
-        if (parsed.errors.length) { c.err(parsed.errors.map((e) => `${op.slug}: ${e}`).join("\n") + `\nSee the options with: ${op.slug} --help\n`); return 2; }
+        if (parsed.errors.length) { c.err(parsed.errors.map((e) => `${op.command || op.slug}: ${e}`).join("\n") + `\nSee the options with: ${op.command || op.slug} --help\n`); return 2; }
         const spec = specOf(op)(argv);
         return bake({ steps: spec.steps, first: spec, last: spec, io: c.io, sh, names: [c.name] });
     };
@@ -335,8 +338,8 @@ export function registerChef(sh, registry, engine, host) {
     /* -------------------------------------------------- finding and help */
 
     const listOps = (c, ops) => {
-        const width = Math.min(Math.max(...ops.map((op) => op.slug.length), 4), 34);
-        for (const op of ops) c.out(`${paint(c, CYAN, op.slug.padEnd(width))}  ${clip(op.summary, Math.max(c.cols - width - 3, 20))}\n`);
+        const width = Math.min(Math.max(...ops.map((op) => (op.command || op.slug).length), 4), 34);
+        for (const op of ops) c.out(`${paint(c, CYAN, (op.command || op.slug).padEnd(width))}  ${clip(op.summary, Math.max(c.cols - width - 3, 20))}\n`);
     };
     sh.register("ops", (c) => {
         const last = c.args[c.args.length - 1];
@@ -378,16 +381,18 @@ export function registerChef(sh, registry, engine, host) {
             for (const cmd of list) c.out(`  ${paint(c, CYAN, cmd.name.padEnd(width))}  ${clip(cmd.summary, Math.max(c.cols - width - 5, 20))}\n`);
             c.out("\n");
         }
-        c.out(`And ${[...sh.commands.values()].filter((cmd) => cmd.group === "chef").length} CyberChef operations. List them with: ops\n`);
+        const all = sh.commands.size, ops = [...sh.commands.values()].filter((cmd) => cmd.group === "chef").length;
+        c.out(`These are ${all - ops} commands. With the ${ops} CyberChef operations, this terminal has ${all} commands. List the operations with: ops\n`);
     }, { summary: "list the everyday commands", group: "chef-tools" });
 
     const manual = (c, name) => {
         const cmd = sh.commands.get(name);
-        if (cmd && cmd.group !== "chef") { c.out(`${name}\n    ${cmd.summary}\n`); if (registry.bySlug.has(name)) c.out(`\nCyberChef also has an operation with this name. Run it with: chef ${name}. Its help: chef ${name} --help\n`); return 0; }
+        if (cmd && cmd.op && registry.byName.has(cmd.op)) { c.out(manPage(registry.byName.get(cmd.op), c.cols)); return 0; }
+        if (cmd && cmd.group !== "chef") { c.out(`${name}\n    ${cmd.summary}\n`); if (registry.bySlug.has(name)) c.out(`\nCyberChef also has an operation with this name. It is the command chef-${name}. Its help: man chef-${name}\n`); return 0; }
         const found = findOp(registry, name);
         if (found.op) { c.out(manPage(found.op, c.cols)); return 0; }
         c.err(`No manual entry for ${name}\n`);
-        if (found.others.length) c.err("Did you mean: " + found.others.slice(0, 12).map((op) => op.slug).join(", ") + "\n");
+        if (found.others.length) c.err("Did you mean: " + found.others.slice(0, 12).map((op) => op.command || op.slug).join(", ") + "\n");
         return 1;
     };
     sh.register("man", (c) => {
@@ -440,14 +445,18 @@ export function registerChef(sh, registry, engine, host) {
     sum("sha512sum", "SHA2", ["--size", "512"], "SHA-512");
 
     wrap1("file", "say what kind of data a file holds", async (c) => {
-        const names = c.args.filter((arg) => !arg.startsWith("-"));
-        if (!names.length) throw new UsageError("usage: file FILE...");
+        const names = c.args.filter((arg) => arg === "-" || !arg.startsWith("-"));
+        if (!names.length) throw new UsageError("usage: file FILE...   (file - reads what is piped in)");
         let status = 0;
-        for (const name of names) {
-            const abs = c.path(name);
-            if (!fs.exists(abs)) { c.out(`${name}: cannot open (No such file or directory)\n`); status = 1; continue; }
-            if (fs.isDir(abs)) { c.out(`${name}: directory\n`); continue; }
-            const data = fs.readFile(abs);
+        for (let name of names) {
+            let data;
+            if (name === "-") { data = await c.input(); name = "/dev/stdin"; }
+            else {
+                const abs = c.path(name);
+                if (!fs.exists(abs)) { c.out(`${name}: cannot open (No such file or directory)\n`); status = 1; continue; }
+                if (fs.isDir(abs)) { c.out(`${name}: directory\n`); continue; }
+                data = fs.readFile(abs);
+            }
             if (!data.length) { c.out(`${name}: empty\n`); continue; }
             const text = await chefText(data.subarray(0, 65536), [step("Detect File Type")]);
             const type = /File type:\s*(.+)/.exec(text), mime = /MIME type:\s*(.+)/.exec(text), ext = /Extension:\s*(.+)/.exec(text);
@@ -579,7 +588,22 @@ export function registerChef(sh, registry, engine, host) {
     shortcut("b64d", "from-base64"); shortcut("b64e", "to-base64"); shortcut("unhex", "from-hex"); shortcut("tohex", "to-hex");
     shortcut("urldecode", "url-decode"); shortcut("urlencode", "url-encode"); shortcut("rot", "rot13"); shortcut("caesar", "rot13-brute-force");
 
-    return { bake, chefBytes, chefText, step };
+    /** Every operation is a command. An operation whose name an everyday command
+        has gets the name chef-NAME, as in chef-sort. Call this once all other
+        commands are registered. */
+    const nameTheRest = () => {
+        const named = [];
+        for (const op of registry.list) {
+            const cmd = sh.commands.get(op.slug);
+            if (cmd && cmd.op === op.name) { op.command = op.slug; continue; }
+            op.command = "chef-" + op.slug;
+            sh.register(op.command, (c) => runOp(op, c, c.args), { summary: op.summary, group: "chef", chef: specOf(op), op: op.name });
+            named.push(op.command);
+        }
+        return named;
+    };
+
+    return { bake, chefBytes, chefText, step, filesFrom, saveFiles, nameTheRest };
 }
 
 export { quote, wrap };

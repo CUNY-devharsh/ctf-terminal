@@ -40,8 +40,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Test the shell and the everyday commands
-        run: node tools/test/shell.test.mjs
+      - name: Test the shell, the everyday commands and the tools
+        run: |
+          node tools/test/shell.test.mjs
+          node tools/test/extra.test.mjs
       - name: Build the site
         run: bash tools/build-site.sh "$GITHUB_WORKSPACE/site"
       - name: Test the list of operations

@@ -1,6 +1,6 @@
 /* Talks to CyberChef. CyberChef runs as its own program in a worker: the file
-   cyberchef/ChefWorker.js, started through chef-boot.js. This file sends it the
-   messages the CyberChef page itself sends: docURL, bake and getDishAs. */
+   cyberchef/ChefWorker.js, unchanged. This file sends it the messages the
+   CyberChef page itself sends: docURL, bake and getDishAs. */
 
 import { concat } from "./bytes.js";
 
@@ -8,11 +8,22 @@ export class Aborted extends Error { constructor() { super("stopped"); this.name
 
 export const DISH = { BYTE_ARRAY: 0, STRING: 1, NUMBER: 2, HTML: 3, ARRAY_BUFFER: 4, BIG_NUMBER: 5, JSON: 6, FILE: 7, LIST_FILE: 8 };
 
+/* The few lines that start the worker. The CyberChef page starts its worker
+   from a blob address, and some operations build the addresses of the files
+   they load in a way that only works there. So the worker starts the same way
+   here. The lines also report a request that fails inside CyberChef without an
+   answer, so the terminal never waits forever. */
+const bootCode = (base) => `self.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason;
+    self.postMessage({ action: "workerFailure", data: { error: String(reason && reason.message ? reason.message : reason) } });
+});
+importScripts(${JSON.stringify(base + "/ChefWorker.js")});
+`;
+
 export class ChefEngine {
     /** `base` is the address of the cyberchef folder, without a slash at the end. */
-    constructor(base, { boot = null, onStatus = null } = {}) {
+    constructor(base, { onStatus = null } = {}) {
         this.base = base;
-        this.boot = boot;
         this.onStatus = onStatus;
         this.worker = null;
         this.ready = null;
@@ -26,13 +37,15 @@ export class ChefEngine {
         if (this.ready) return this.ready;
         this.ready = new Promise((resolve, reject) => {
             let worker;
-            try { worker = new Worker(this.boot ? this.boot + "#" + encodeURIComponent(this.base) : this.base + "/ChefWorker.js"); } catch (e) { reject(e); return; }
+            const address = URL.createObjectURL(new Blob([bootCode(this.base)], { type: "text/javascript" }));
+            try { worker = new Worker(address); } catch (e) { URL.revokeObjectURL(address); reject(e); return; }
             this.worker = worker;
             let loaded = false;
             worker.addEventListener("message", (event) => {
                 const message = event.data || {};
                 if (message.action === "workerLoaded") {
                     loaded = true;
+                    URL.revokeObjectURL(address);
                     worker.postMessage({ action: "docURL", data: this.base });
                     resolve();
                     return;

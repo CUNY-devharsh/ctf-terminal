@@ -261,7 +261,7 @@ const OUTPUT_WORDS = {
 export function stepToCommand(registry, step) {
     const op = registry.byName.get(step.op);
     if (!op) return quote(step.op);
-    const words = [op.slug];
+    const words = [op.command || op.slug];
     op.args.forEach((arg) => {
         const value = step.args ? step.args[arg.index] : undefined;
         if (value === undefined || value === null || arg.type === "label" || arg.type === "populateOption" || arg.type === "populateMultiOption") return;
@@ -359,9 +359,10 @@ const show = (value) => (typeof value === "string" ? (value === "" ? "empty" : J
 export function manPage(op, width = 80) {
     const w = Math.max(Math.min(width, 100), 40);
     const out = [];
-    out.push(`${op.name}`, `    CyberChef operation, in ${op.categories.length ? op.categories.join(", ") : "no category"}. Command: ${op.slug}`, "");
+    out.push(`${op.name}`, `    CyberChef operation, in ${op.categories.length ? op.categories.join(", ") : "no category"}. Command: ${op.command || op.slug}`, "");
     out.push(wrap(htmlToText(op.description), w, "    "), "");
-    out.push("USAGE", `    ${op.slug} [options] < FILE`, `    COMMAND | ${op.slug} [options]`, `    ${op.slug} [options] -s 'text'      -i FILE reads a file, -o FILE writes one`, "");
+    const cmd = op.command || op.slug;
+    out.push("USAGE", `    ${cmd} [options] < FILE`, `    COMMAND | ${cmd} [options]`, `    ${cmd} [options] -s 'text'      -i FILE reads a file, -o FILE writes one`, "");
     const real = op.args.filter((arg) => arg.type !== "label");
     if (real.length) {
         out.push("OPTIONS");

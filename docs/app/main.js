@@ -5,6 +5,7 @@ import { Shell, Stream, Sink, Incomplete, UsageError, quote } from "./shell.js";
 import { parse, wordAt } from "./shell-parse.js";
 import { registerCore } from "./cmds-core.js";
 import { registerChef } from "./cmds-chef.js";
+import { registerExtra } from "./cmds-extra.js";
 import { buildRegistry, recipeToChef, recipeToCommand } from "./chef-ops.js";
 import { ChefEngine } from "./chef-engine.js";
 import { Term } from "./term.js";
@@ -25,6 +26,7 @@ const CLOSE = {
     zsteg: "Try: extract-lsb < IMAGE, view-bit-plane < IMAGE",
     stegsolve: "Try: view-bit-plane < IMAGE, split-colour-channels < IMAGE",
     foremost: "Try: binwalk -e FILE",
+    objdump: "Try: ndisasm -b 64 FILE for raw machine code, and readelf -a FILE for the parts of a program file.",
     john: "Try: hashid HASH to name the hash. Cracking needs a real machine.",
     hashcat: "Try: hashid HASH to name the hash. Cracking needs a real machine.",
     python: "There is no Python here. Shell arithmetic handles big numbers: echo $((2**128 % 97))",
@@ -114,7 +116,7 @@ async function boot() {
         if (text) statusTimer = setTimeout(() => setStatus(String(text).replace(/\.*$/, "") + "."), 300);
         else setStatus("Ready.", "running");
     };
-    const engine = new ChefEngine(CHEF, { boot: new URL("./chef-boot.js", import.meta.url).href, onStatus: chefStatus });
+    const engine = new ChefEngine(CHEF, { onStatus: chefStatus });
     const host = {
         lastBake: null,
         chefVersion: build.version,
@@ -128,7 +130,7 @@ async function boot() {
             if (REAL.includes(name)) return `${name} needs a real Linux machine. This terminal has the everyday commands and every CyberChef operation.\nReal Kali in a tab: ${location.origin}${KALI_PAGE}`;
             const key = name.toLowerCase().replace(/[^a-z0-9]/g, "");
             const near = key.length >= 3 ? registry.list.filter((op) => op.slug.replace(/-/g, "").includes(key)).slice(0, 8) : [];
-            return near.length ? "Did you mean: " + near.map((op) => op.slug).join(", ") : "Type help, or find an operation with: ops WORD";
+            return near.length ? "Did you mean: " + near.map((op) => op.command || op.slug).join(", ") : "Type help, or find an operation with: ops WORD";
         },
         async readLine(prompt) { const r = await term.readLine({ prompt: prompt || "" }); if (r.interrupt) { sh.interrupt(); return null; } return r.eof ? null : r.line; },
         async readInput() {
@@ -138,12 +140,16 @@ async function boot() {
         },
         onExit() { term.write("This terminal is the whole page, so there is nothing to exit to. Close the tab to leave. Your files stay in this browser.\n"); },
         view(html, title, open) { panel.showHtml(html, title, open); },
+        text(text, title) { panel.showText(text, title); },
+        rows: () => xterm.rows,
     };
     Object.defineProperty(host, "lastBake", { get() { return this._last || null; }, set(value) { this._last = value; panel.recipeChanged(); } });
     const sh = new Shell({ fs, home: HOME, host });
     sh.history = term.history;
     registerCore(sh);
-    registerChef(sh, registry, engine, host);
+    const chef = registerChef(sh, registry, engine, host);
+    registerExtra(sh, registry, chef, host);
+    chef.nameTheRest();
     sh.aliases.set("ll", "ls -l");
     sh.aliases.set("la", "ls -A");
     sh.aliases.set("l", "ls -CF");
@@ -323,7 +329,7 @@ async function boot() {
 
     const tips = [["help", "how it works"], ["ops base64", "find an operation"], ["magic < samples/layers.txt", "let CyberChef guess an encoding"], ["cat samples/README.txt", "practice files with flags"]];
     const wide = term.cols() >= 64;
-    term.write(`\x1b[1mCTF Terminal\x1b[0m${wide ? "  " : "\n"}${registry.list.length} CyberChef ${build.version} operations as commands${wide ? ", in your browser" : ""}.\n\n` +
+    term.write(`\x1b[1mCTF Terminal\x1b[0m${wide ? "  " : "\n"}${sh.commands.size} commands${wide ? " in your browser" : ""}. ${registry.list.length} of them are the operations of CyberChef ${build.version}.\n\n` +
         tips.map(([command, what]) => (wide ? `  \x1b[36m${command.padEnd(28)}\x1b[0m${what}\n` : `\x1b[36m${command}\x1b[0m\n  ${what}\n`)).join("") + "\n" +
         (stored ? "Your files from last time are here.\n" : ""));
     setStatus("Starting CyberChef.");
@@ -395,13 +401,13 @@ function makePanel({ registry, term, fs, sh, host, build }) {
         for (const op of hits) {
             const li = document.createElement("li");
             const use = document.createElement("button");
-            use.type = "button"; use.className = "op-use"; use.dataset.cmd = sh.commands.get(op.slug) && sh.commands.get(op.slug).group === "chef" ? op.slug : "chef " + op.slug;
+            use.type = "button"; use.className = "op-use"; use.dataset.cmd = op.command || op.slug;
             const name = document.createElement("span"); name.className = "op-name"; name.textContent = op.name;
             const cmd = document.createElement("code"); cmd.textContent = use.dataset.cmd;
             const sum = document.createElement("span"); sum.className = "op-sum"; sum.textContent = op.summary;
             use.append(name, cmd, sum);
             const help = document.createElement("button");
-            help.type = "button"; help.className = "op-help"; help.dataset.man = op.slug; help.textContent = "Help"; help.setAttribute("aria-label", `Help for ${op.name}`);
+            help.type = "button"; help.className = "op-help"; help.dataset.man = op.command || op.slug; help.textContent = "Help"; help.setAttribute("aria-label", `Help for ${op.name}`);
             li.append(use, help);
             frag.appendChild(li);
         }

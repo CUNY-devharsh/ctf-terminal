@@ -22,7 +22,7 @@ CyberChef is not changed, and none of its code is copied into the files of this 
 
 The build downloads the official web build from the CyberChef release page and checks its SHA-256. The official build keeps its recipe worker as a text constant inside `assets/main.js`. The build of this site writes that text, unchanged, to the file `cyberchef/ChefWorker.js`. The terminal starts the worker from that file and sends it the same messages the CyberChef page sends: where its files are, a recipe to bake, and a request for a result in another form.
 
-Six files are added to the `cyberchef/` folder: `ChefWorker.js`, the two JSON files named above, `LICENSE-CyberChef.txt`, `build.json` and `SOURCE.txt`. The files of the official build that end in `.br` and `.gz` are left out, because they are packed copies of other files.
+Six files are added to the `cyberchef/` folder: `ChefWorker.js`, the two JSON files named above, `LICENSE-CyberChef.txt`, `build.json` and `SOURCE.txt`. The files of the official build that end in `.br` and `.gz` and are packed copies of other files are left out. Everything else is kept.
 
 The help pages of the operation commands and the texts of the Operations panel are CyberChef's own descriptions of its operations. The page reads them from `OperationConfig.json` when it runs.
 
@@ -36,6 +36,8 @@ These are not part of the site.
 | playwright-core 1.65.2 | Drives Chrome in the tests | Microsoft Corporation | Apache License 2.0 | https://github.com/microsoft/playwright |
 
 ## Names
+
+Some commands of the terminal carry the names of well-known programs, such as `xortool`, `pngcheck`, `binwalk`, `exiftool`, `zbarimg`, `tesseract`, `7z`, `ndisasm`, `readelf`, `hashid` and the standard Unix commands. The names are there so that students find the tool they know. Each such command is written for this terminal, or hands its work to a CyberChef operation. None of them is that program, and none contains its code.
 
 CyberChef is a project of GCHQ. Kali Linux is a trademark of OffSec. The prompt of this terminal looks like the prompt of Kali Linux so that it is familiar to students who use Kali. No Kali software is part of this site.
 

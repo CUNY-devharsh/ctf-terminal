@@ -116,12 +116,68 @@ const answers = [
 ];
 for (const [source, want] of answers) check(source, await out(source), want);
 
+/* ------------------------------------------------ 650 commands in all */
+{
+    const counts = await page.evaluate(() => {
+        const { sh, registry } = window.ctf;
+        const groups = {};
+        for (const cmd of sh.commands.values()) groups[cmd.group] = (groups[cmd.group] || 0) + 1;
+        return { all: sh.commands.size, operations: groups.chef, everyOperationIsACommand: registry.list.every((op) => sh.commands.get(op.command) && sh.commands.get(op.command).op === op.name), renamed: registry.list.filter((op) => op.command !== op.slug).map((op) => op.command) };
+    });
+    check("the terminal has 650 commands", counts.all, 650);
+    check("506 of them are the CyberChef operations", [counts.operations, counts.everyOperationIsACommand], [506, true]);
+    check("operations that share a name are chef-NAME", counts.renamed, ["chef-diff", "chef-gunzip", "chef-gzip", "chef-head", "chef-return", "chef-sleep", "chef-sort", "chef-strings", "chef-tail", "chef-tar", "chef-unzip", "chef-zip"]);
+    check("the banner says so", await page.evaluate(() => window.ctf.screen()), /650 commands in your browser\. 506 of them are the operations of CyberChef/);
+    check("commands says so", await out("commands | tail -1"), "These are 144 commands. With the 506 CyberChef operations, this terminal has 650 commands. List the operations with: ops\n");
+}
+
+/* a picture with words on it, for the commands that read pictures */
+await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 440; canvas.height = 90;
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, 440, 90);
+    g.fillStyle = "#000"; g.font = "36px Arial, Helvetica, sans-serif"; g.fillText("FLAG 12345 HELLO", 12, 58);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    window.ctf.fs.writeFile("/tmp/words.png", new Uint8Array(await blob.arrayBuffer()));
+});
+const more = [
+    /* the operations whose name an everyday command has */
+    ["printf 'b\\na\\n' | chef-sort", "a\nb\n"],
+    ["printf 'b\\na\\n' | chef-sort > /dev/null; recipe --command", "chef-sort\n"],
+    ["man chef-sort | head -2 | tail -1", "    CyberChef operation, in Utils. Command: chef-sort\n"],
+    ["type diff chef-diff sort chef-sort", "diff is a command of this terminal\nchef-diff is the CyberChef operation Diff\nsort is a command of this terminal\nchef-sort is the CyberChef operation Sort\n"],
+    ["echo hello | chef-gzip | chef-gunzip", "hello\n"],
+    /* operations that load files while they run */
+    ["optical-character-recognition --no-show-confidence < /tmp/words.png", /FLAG 12345 HELLO/],
+    ["add-text-to-image --text CTF < /tmp/words.png | file -", /^\/dev\/stdin: Portable Network Graphics/],
+    ["generate-rsa-key-pair --rsa-key-length 1024 | head -1 | tr -d '\\r'", "-----BEGIN PUBLIC KEY-----\n"],
+    /* familiar names that hand the work to an operation */
+    ["tesseract /tmp/words.png stdout", /FLAG 12345 HELLO/],
+    ["qrencode -o q.png 'hello qr'; file q.png | cut -d ' ' -f 2; zbarimg q.png; zbarimg --raw q.png; rm q.png", "Portable\nQR-Code:hello qr\nhello qr\n"],
+    ["echo hello | zlib-flate -compress | zlib-flate -uncompress", "hello\n"],
+    ["echo hello | zlib-flate -compress | xxd -p | cut -c 1-2", "78\n"],
+    ["echo hello > bz.txt; bzip2 bz.txt; ls bz.txt*; bzip2 -dc bz.txt.bz2; bzip2 -d bz.txt.bz2; cat bz.txt; rm bz.txt", "bz.txt.bz2\nhello\nhello\n"],
+    ["chef zip --filename a.txt -s hello > z.zip; 7z l z.zip | grep -c ' a.txt'; 7z x z.zip -oout7 | head -1; cat out7/a.txt; rm -r z.zip out7", "1\nEverything is Ok\nhello"],
+    ["echo inside | chef tar --filename in.txt | chef gzip > t.tgz; 7z l t.tgz | grep -c in.txt; rm t.tgz", "1\n"],
+    ["printf hello | shasum; printf hello | shasum -a 256", "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d  -\n2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  -\n"],
+    ["printf '\\x48\\x31\\xc0\\xc3' | ndisasm -b 64 -", /XOR RAX,RAX[\s\S]*RET/],
+    ["printf hello | base58; printf Cn8eVZg | base58 -d", "Cn8eVZg\nhello"],
+    ["echo 'a needle here' | chef gzip > n.gz; zgrep -c needle n.gz; zgrep -o needle n.gz; rm n.gz", "1\nneedle\n"],
+    /* this terminal's own tools, once each in the browser */
+    ["factor 3233; printf hello | crc32; ascii A | tail -1", "3233: 53 61\n3610a686\n 65  41  101  01000001  A\n"],
+    ["printf 'one\\ntwo\\n' > d1; printf 'one\\n2\\n' > d2; diff d1 d2; cmp d1 d2; dd if=d1 bs=1 skip=4 count=3 status=none; rm d1 d2", "2c2\n< two\n---\n> 2\nd1 d2 differ: byte 5, line 2\ntwo"],
+    ["generate-qr-code -s hello > p.png; pngcheck p.png | tail -1 | cut -d ' ' -f 1-5; rm p.png", "No errors detected in p.png\n"],
+    ["printf 'aaaaaaaaaaaaaaaaaaaaaaaa' | xortool -l 1 -c 41 | grep -c 'hex   20'", "1\n"],
+];
+for (const [source, want] of more) check(source, await out(source), want);
+
 /* an operation that refuses its input gives status 1 and says which one */
 watching = false;
 {
     let r = await run("echo -n hello | from-hex | chef gunzip");
     check("failing step status", r.status, 1);
-    check("failing step message", r.err, /^gunzip: /);
+    check("failing step message", r.err, /^chef-gunzip: /);
     check("failing step prints nothing else", r.out, "");
     r = await run("echo -n nope | json-beautify; echo st=$?");
     check("an expected error is an error", [r.out, /^json-beautify: Unable to parse input as JSON/.test(r.err)], ["st=1\n", true]);
@@ -172,7 +228,7 @@ watching = false;
         const rows = [];
         for (const op of registry.list) {
             if (network.includes(op.name)) continue;
-            const row = { slug: op.slug, module: op.module, status: null, sample: null, ms: 0, tries: 0, err: "" };
+            const row = { slug: op.slug, module: op.module, status: null, sample: null, ms: 0, tries: 0, err: "", lost: "" };
             const t0 = performance.now();
             for (const [label, data] of samples) {
                 const o = new Sink(false), e = new Sink(false);
@@ -183,7 +239,9 @@ watching = false;
                 catch (err) { status = "threw: " + String(err && err.message ? err.message : err); }
                 clearTimeout(timer);
                 row.tries++;
-                if (row.err === "") row.err = new TextDecoder().decode(e.bytes()).slice(0, 160);
+                const said = new TextDecoder().decode(e.bytes());
+                if (row.err === "") row.err = said.slice(0, 160);
+                if (/\b404\b|Network error|Failed to fetch|NetworkError|Error loading|importScripts/.test(said)) row.lost = said.slice(0, 200);
                 if (status === "timeout") await new Promise((resolve) => setTimeout(resolve, 200));
                 if (status === 0) { row.status = 0; row.sample = label; break; }
                 if (status !== 1) { row.status = status; row.sample = label; break; }
@@ -205,6 +263,7 @@ watching = false;
     check("the operations that use the network are commands too", await out("type http-request dns-over-https"), "http-request is the CyberChef operation HTTP request\ndns-over-https is the CyberChef operation DNS over HTTPS\n");
     check("most operations give a result on a sample input", ok.length > rows.length * 0.6, true);
     check("an operation that refuses says why", refused.filter((r) => r.err.trim() === "").map((r) => r.slug), []);
+    check("no operation fails because the site lacks a file", rows.filter((r) => r.lost).map((r) => r.slug + ": " + r.lost), []);
     if (shots) { await mkdir(shots, { recursive: true }); await writeFile(join(shots, "every-operation.json"), JSON.stringify(rows, null, 1)); }
     check("works after the sweep", await out("from-base64 -s aGVsbG8="), "hello");
     await run("rm -r /tmp/sweep");
@@ -257,11 +316,17 @@ await type("from-base64\n");
 check("an operation typed alone says there was no input", await waitScreen(/There was no input/), /from-base64\nThere was no input\. Give some with -s 'TEXT'/);
 await type("generate-uuid | wc -c\n");
 check("an operation that needs no input stays quiet", await waitScreen(/\n36\n/), /generate-uuid \| wc -c\n36\n/);
+await type("seq 300 | less\n");
+check("less puts a long text in the viewer", await waitScreen(/300 lines\. The whole text is in the viewer/), /seq 300 \| less\n300 lines\. The whole text is in the viewer/);
+check("the viewer has it", await page.frameLocator("#view-frame").locator("pre").innerText(), /^1\n2\n3\n[\s\S]*\n300\n?$/);
+await type("seq 3 | less\n");
+check("less prints a short text", await waitScreen(/seq 3 \| less\n1\n2\n3\n/), /seq 3 \| less\n1\n2\n3\n/);
 await type("printf '\\x00\\x01\\x02binary' \n");
 check("binary output is shown as a dump", await waitScreen(/binary data, 9 bytes/), /binary data, 9 bytes[\s\S]*00 01 02 62 69/);
 await type("clear\n");
 
 /* the operations panel */
+await page.click("#tab-ops");
 await page.fill("#op-search", "rot13");
 check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 506 operations$/);
 await page.click("#op-list .op-use");

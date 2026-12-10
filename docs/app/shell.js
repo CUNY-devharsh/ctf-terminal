@@ -273,12 +273,21 @@ export class Shell {
     }
 
     async callCommand(cmd, argv, io) {
+        /* NAME --help prints the manual page of an everyday command (see manual.js). */
+        if (argv.length === 2 && argv[1] === "--help" && this.manual && this.helpSwitch && this.helpSwitch(cmd)) {
+            io.out.write(this.manual(cmd, this.host.cols ? this.host.cols() : 80));
+            return 0;
+        }
         try {
             const code = await cmd.run(this.context(argv, io));
             return typeof code === "number" ? code : 0;
         } catch (e) {
             if (e instanceof FsError) { io.err.write(`${argv[0]}: ${e.message}\n`); return 1; }
-            if (e instanceof UsageError) { io.err.write(`${argv[0]}: ${e.message}\n`); return 2; }
+            if (e instanceof UsageError) {
+                io.err.write(`${argv[0]}: ${e.message}\n`);
+                if (/^(unknown option|option )/.test(e.message) && this.helpSwitch && this.helpSwitch(cmd)) io.err.write(`Try '${argv[0]} --help' for the options.\n`);
+                return 2;
+            }
             if (e instanceof Failure) { io.err.write(`${argv[0]}: ${e.message}\n`); return 1; }
             throw e;
         }
@@ -306,13 +315,15 @@ export class Shell {
         return this.runScript(dec(data), args, io);
     }
 
-    async runScript(text, args, io) {
+    /** Run the text of a script. exit ends the script, not the shell, unless the text is sourced (inShell). */
+    async runScript(text, args, io, inShell = false) {
         if (this.depth > 100) { io.err.write("zsh: too many nested scripts\n"); return 1; }
         const saved = this.params;
         this.params = args;
         this.depth++;
         try { return await this.execList(parse(text), io); }
         catch (e) {
+            if (e instanceof ExitSignal && !inShell) return e.code;
             if (e instanceof ReturnSignal) return e.code;
             if (e instanceof Incomplete) { io.err.write("zsh: unexpected end of script\n"); return 1; }
             if (e instanceof ParseError) { io.err.write(`zsh: ${e.message}\n`); return 1; }
@@ -941,33 +952,75 @@ function registerBuiltins(sh) {
         return 0;
     };
     for (const name of ["sh", "bash", "zsh"]) add(name, "run a shell script", subshell);
-    add("xargs", "run a command with arguments read from standard input", async (c) => {
-        let per = 0, replace = null;
+    add("xargs", "run a command with arguments read from standard input: find . -name '*.txt' | xargs wc -l", async (c) => {
+        let per = 0, perLines = 0, replace = null, nul = false, delim = null, trace = false, skipEmpty = false, file = null;
         const args = c.args.slice();
-        while (args.length && args[0].startsWith("-")) {
+        const LONG = { "--null": "-0", "--no-run-if-empty": "-r", "--verbose": "-t", "--max-args": "-n", "--max-lines": "-L", "--replace": "-I", "--delimiter": "-d", "--arg-file": "-a", "--max-procs": "-P" };
+        while (args.length && /^-./.test(args[0])) {
             const flag = args.shift();
-            if (flag === "-n") per = Number(args.shift());
-            else if (flag === "-I") replace = args.shift();
-            else if (/^-n\d+$/.test(flag)) per = Number(flag.slice(2));
-            else if (flag === "-r" || flag === "-0" || flag === "-t") continue;
-            else throw new UsageError(`unknown option ${flag}`);
+            if (flag === "--") break;
+            const long = /^(--[a-z-]+)(?:=(.*))?$/s.exec(flag);
+            if (long && !LONG[long[1]]) throw new UsageError(`unknown option ${long[1]}`);
+            const key = long ? LONG[long[1]] : flag.slice(0, 2);
+            let stuck = long ? long[2] : flag.slice(2) === "" ? undefined : flag.slice(2);
+            const value = () => { const v = stuck !== undefined ? stuck : args.shift(); stuck = undefined; if (v === undefined) throw new UsageError(`option ${long ? long[1] : key} needs a value`); return v; };
+            const whole = (what) => { const text = value(), n = Number(text); if (!/^\d+$/.test(text) || n < 1) throw new UsageError(`invalid number for ${what}: '${text}'`); return n; };
+            switch (key) {
+                case "-0": nul = true; break;
+                case "-r": skipEmpty = true; break;
+                case "-t": trace = true; break;
+                case "-n": per = whole("-n"); break;
+                case "-L": perLines = whole("-L"); break;
+                case "-I": replace = value(); break;
+                case "-d": delim = value().replace(/\\(n|t|0|r|\\)/g, (all, k) => ({ n: "\n", t: "\t", 0: "\0", r: "\r", "\\": "\\" }[k])); if ([...delim].length !== 1) throw new UsageError("the delimiter of -d must be one character, such as -d , or -d '\\n'"); break;
+                case "-a": file = value(); break;
+                case "-P": whole("-P"); break;
+                default: throw new UsageError(`unknown option ${key}`);
+            }
+            if (stuck !== undefined && !long) args.unshift("-" + stuck);   /* the rest of a group such as -0r */
         }
-        const text = show(c.given());
+        const text = show(file !== null ? sh.fs.readFile(sh.fs.resolve(file, sh.cwd)) : c.given());
         const cmd = args.length ? args : ["echo"];
         const io = { stdin: new Stream(), out: c.io.out, err: c.io.err };
-        let status = 0;
-        if (replace !== null) {
-            for (const line of text.split("\n")) {
-                if (line === "") continue;
-                status = await sh.invoke(cmd.map((arg) => arg.split(replace).join(line)), io) || status;
+        /* Words the way xargs reads them: blanks part them, quotes and backslashes keep them together. */
+        const words = (line) => {
+            const list = [];
+            let cur = "", open = false, quote = "";
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (quote) { if (ch === quote) quote = ""; else cur += ch; continue; }
+                if (ch === "'" || ch === '"') { quote = ch; open = true; continue; }
+                if (ch === "\\" && i + 1 < line.length) { cur += line[++i]; open = true; continue; }
+                if (/\s/.test(ch)) { if (open) list.push(cur); cur = ""; open = false; continue; }
+                cur += ch; open = true;
             }
-            return status;
+            if (quote) throw new Failure(`unmatched ${quote === "'" ? "single" : "double"} quote; by default quotes are special to xargs unless you use the -0 option`);
+            if (open) list.push(cur);
+            return list;
+        };
+        let groups;
+        if (nul || delim !== null) {
+            const items = text.split(nul ? "\0" : delim);
+            if (items[items.length - 1] === "") items.pop();
+            groups = replace !== null ? items.map((item) => [item]) : per ? items.reduce((all, item, n) => { if (n % per === 0) all.push([]); all[all.length - 1].push(item); return all; }, []) : items.length ? [items] : [];
+        } else if (replace !== null || perLines) {
+            const rows = text.split("\n").map((line) => line.replace(/^\s+/, "")).filter((line) => line !== "");
+            if (replace !== null) groups = rows.map((line) => [line]);
+            else { groups = []; for (let n = 0; n < rows.length; n += perLines) groups.push(rows.slice(n, n + perLines).flatMap(words)); }
+        } else {
+            const items = words(text);
+            groups = !items.length ? [] : per ? items.reduce((all, item, n) => { if (n % per === 0) all.push([]); all[all.length - 1].push(item); return all; }, []) : [items];
         }
-        const items = text.split(/\s+/).filter((item) => item !== "");
-        if (!items.length) return 0;
-        if (!per) return sh.invoke(cmd.concat(items), io);
-        for (let n = 0; n < items.length; n += per) status = await sh.invoke(cmd.concat(items.slice(n, n + per)), io) || status;
-        return status;
+        if (!groups.length && !skipEmpty && replace === null) groups = [[]];
+        let failed = false;
+        for (const group of groups) {
+            const line = replace !== null ? cmd.map((arg) => arg.split(replace).join(group[0])) : cmd.concat(group);
+            if (trace) c.err(line.join(" ") + "\n");
+            const status = await sh.invoke(line, io);
+            if (status === 127 || status === 126) return status;
+            if (status) failed = true;
+        }
+        return failed ? 123 : 0;
     });
     add("history", "show the commands typed so far", (c) => {
         if (c.args[0] === "-c") { sh.history.length = 0; if (sh.host.saveHistory) sh.host.saveHistory(); return 0; }

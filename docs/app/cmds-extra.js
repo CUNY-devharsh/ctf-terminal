@@ -1,14 +1,15 @@
 /* More commands for capture the flag work.
 
    The first half are tools of this terminal's own: dd, cmp, diff, factor,
-   ascii, crc32, pngcheck, xortool, less and more. The second half carry the
+   ascii, crc32, pngcheck, xortool, less, more, tar and zip (tar and zip ask
+   CyberChef only for the packing with gzip, bzip2 and deflate). The second half carry the
    names of familiar programs and hand the work to a CyberChef operation:
    tesseract, zbarimg, qrencode, zlib-flate, bzip2, 7z, shasum, ndisasm,
    readelf, base58 and zgrep. */
 
 import { enc, show, concat, looksBinary, humanSize } from "./bytes.js";
 import { UsageError, Failure, Stream, Sink } from "./shell.js";
-import { getopt } from "./cmds-core.js";
+import { getopt, strftime } from "./cmds-core.js";
 import { VFS } from "./vfs.js";
 
 /* ------------------------------------------------------------------ CRC-32 */
@@ -277,9 +278,8 @@ export function registerExtra(sh, registry = null, chef = null, host = {}) {
     });
 
     add("pngcheck", "bytes", "check a PNG file: its chunks, checksums, hidden text and extra data", async (c) => {
-        const { o, rest } = getopt(c.args, "vqt7cp", "", { fix: "F" });
-        const fixTo = c.args.map((arg) => /^--fix=(.+)$/.exec(arg)).filter(Boolean).map((m) => m[1])[0];
-        const files = rest.filter((arg) => !arg.startsWith("--fix="));
+        const { o, rest } = getopt(c.args, "vq", "", { fix: "fix=" });
+        const fixTo = o.fix, files = rest;
         if (!files.length) throw new UsageError("usage: pngcheck [-v] FILE.png...     pngcheck --fix=FIXED.png FILE.png writes a copy with the size the checksum fits");
         const COLOR = { 0: "grayscale", 2: "RGB", 3: "palette", 4: "grayscale+alpha", 6: "RGB+alpha" };
         let status = 0;
@@ -395,6 +395,179 @@ export function registerExtra(sh, registry = null, chef = null, host = {}) {
     };
     add("less", "text", "read a long text in the viewer beside the terminal: less FILE, or COMMAND | less", pager);
     add("more", "text", "read a long text in the viewer beside the terminal, as less does", pager);
+
+    /* ------------------------------------------------------- tar and zip */
+
+    const octal = (n, width) => n.toString(8).padStart(width - 1, "0") + "\0";
+    const modeLetters = (mode, dir) => (dir ? "d" : "-") + "rwxrwxrwx".split("").map((ch, i) => (mode & (1 << (8 - i)) ? ch : "-")).join("");
+    const viaOp = async (data, name) => { if (!chef || !registry.byName.has(name)) throw new Failure(`this needs the CyberChef operation ${name}, which is not loaded`); return chef.chefBytes(data, [chef.step(name)]); };
+    /* The 512 bytes that stand before each file in a tar archive (the ustar form). */
+    const tarBlock = (short, prefix, mode, size, mtime, kind) => {
+        const h = new Uint8Array(512);
+        h.set(short.subarray(0, 100), 0);
+        h.set(enc(octal(mode, 8)), 100);
+        h.set(enc(octal(1000, 8)), 108);
+        h.set(enc(octal(1000, 8)), 116);
+        h.set(enc(octal(size, 12)), 124);
+        h.set(enc(octal(Math.max(mtime, 0), 12)), 136);
+        h.fill(32, 148, 156);
+        h[156] = kind.charCodeAt(0);
+        h.set(enc("ustar\x0000"), 257);
+        h.set(enc("kali"), 265);
+        h.set(enc("kali"), 297);
+        h.set(prefix, 345);
+        let sum = 0;
+        for (const b of h) sum += b;
+        h.set(enc(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+        return h;
+    };
+    /* The header of one file or folder. A name too long for the header goes into a block of its own before it, as GNU tar does it. */
+    const tarHeader = (name, node) => {
+        const bytes = enc(name), size = node.type === "file" ? node.data.length : 0, mtime = Math.floor(node.mtime / 1000), kind = node.type === "dir" ? "5" : "0";
+        if (bytes.length <= 100) return [tarBlock(bytes, new Uint8Array(0), node.mode & 0o7777, size, mtime, kind)];
+        let cut = -1;
+        for (let i = 1; i < bytes.length && i <= 155; i++) if (bytes[i] === 47 && bytes.length - i - 1 <= 100 && bytes.length - i - 1 > 0) cut = i;
+        if (cut > 0) return [tarBlock(bytes.subarray(cut + 1), bytes.subarray(0, cut), node.mode & 0o7777, size, mtime, kind)];
+        const long = new Uint8Array(Math.ceil((bytes.length + 1) / 512) * 512);
+        long.set(bytes);
+        return [tarBlock(enc("././@LongLink"), new Uint8Array(0), 0o644, bytes.length + 1, 0, "L"), long, tarBlock(bytes, new Uint8Array(0), node.mode & 0o7777, size, mtime, kind)];
+    };
+    /* The entries of a tar archive: name, kind, mode, time and bytes. */
+    const readTar = (data) => {
+        const entries = [];
+        let longName = null;
+        for (let at = 0; at + 512 <= data.length;) {
+            const head = data.subarray(at, at + 512);
+            if (head.every((b) => b === 0)) break;
+            const text = (from, len) => { let end = from; while (end < from + len && head[end]) end++; return show(head.subarray(from, end)); };
+            const number = (from, len) => parseInt(text(from, len).trim() || "0", 8) || 0;
+            let sum = 0;
+            for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : head[i];
+            if (sum !== number(148, 8)) { if (!entries.length) throw new Failure("this does not look like a tar archive"); break; }
+            const size = number(124, 12), kind = String.fromCharCode(head[156] || 48), body = data.subarray(at + 512, at + 512 + size);
+            let name = (text(345, 155) && text(257, 5) === "ustar" ? text(345, 155) + "/" : "") + text(0, 100);
+            at += 512 + Math.ceil(size / 512) * 512;
+            if (kind === "L") { longName = show(body).replace(/\0+$/, ""); continue; }
+            if (kind === "x" || kind === "g") { const m = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(show(body)); if (m && kind === "x") longName = m[1]; continue; }
+            if (longName !== null) { name = longName; longName = null; }
+            const type = kind === "5" || name.endsWith("/") ? "dir" : kind === "0" || kind === "7" ? "file" : "other";
+            entries.push({ name, type, mode: number(100, 8) & 0o777, mtime: number(136, 12), size: type === "file" ? size : 0, data: type === "file" ? body : new Uint8Array(0) });
+        }
+        return entries;
+    };
+
+    add("tar", "wrappers", "make, list or unpack a tar archive: tar -czf OUT.tar.gz FOLDER, tar -tf FILE.tar, tar -xf FILE.tar", async (c) => {
+        const args = c.args.slice();
+        if (args[0] && !args[0].startsWith("-")) args[0] = "-" + args[0];
+        const { o, rest } = getopt(args, "cxtzjvkO", "fC", { create: "c", extract: "x", get: "x", list: "t", gzip: "z", gunzip: "z", bzip2: "j", verbose: "v", "keep-old-files": "k", "to-stdout": "O", file: "f", directory: "C" });
+        if ([o.c, o.x, o.t].filter(Boolean).length !== 1) throw new UsageError("say what to do, once: -c makes an archive, -t lists one, -x unpacks one. Example: tar -czf out.tar.gz FOLDER");
+        const where = o.C === undefined ? sh.cwd : c.path(o.C), piped = o.f === undefined || o.f === "-";
+        let status = 0;
+        if (o.c) {
+            if (!rest.length) throw new Failure("name the files or folders to put into the archive");
+            const parts = [];
+            let warned = false;
+            const put = (abs, name) => {
+                const node = fs.lookup(abs);
+                if (!node) { c.err(`tar: ${name}: Cannot stat: No such file or directory\n`); status = 2; return; }
+                const shown = node.type === "dir" ? name.replace(/\/*$/, "/") : name;
+                parts.push(...tarHeader(shown, node));
+                if (o.v) (piped ? c.err : c.out)(shown + "\n");
+                if (node.type === "file") { parts.push(node.data); if (node.data.length % 512) parts.push(new Uint8Array(512 - node.data.length % 512)); }
+                else for (const child of fs.readdir(abs)) put(abs === "/" ? "/" + child : abs + "/" + child, shown + child);
+            };
+            for (const name of rest) {
+                const clean = name.replace(/^\/+/, "");
+                if (clean !== name && !warned) { c.err("tar: Removing leading `/' from member names\n"); warned = true; }
+                put(fs.resolve(name, where), clean.replace(/\/+$/, "") || ".");
+            }
+            parts.push(new Uint8Array(1024));
+            const total = parts.reduce((n, part) => n + part.length, 0);
+            if (total % 10240) parts.push(new Uint8Array(10240 - total % 10240));
+            let data = concat(parts);
+            if (o.z) data = await viaOp(data, "Gzip"); else if (o.j) data = await viaOp(data, "Bzip2 Compress");
+            if (piped) c.out(data); else fs.writeFile(c.path(o.f), data);
+            return status;
+        }
+        let data = piped ? await c.input() : fs.readFile(c.path(o.f));
+        if (data[0] === 0x1f && data[1] === 0x8b) data = await viaOp(data, "Gunzip");
+        else if (data[0] === 0x42 && data[1] === 0x5a && data[2] === 0x68) data = await viaOp(data, "Bzip2 Decompress");
+        const wanted = rest.map((name) => name.replace(/\/+$/, ""));
+        const picked = (e) => !wanted.length || wanted.some((name) => e.name.replace(/\/+$/, "") === name || e.name.startsWith(name + "/"));
+        const all = readTar(data), entries = all.filter(picked);
+        for (const name of wanted) if (!all.some((e) => e.name.replace(/\/+$/, "") === name || e.name.startsWith(name + "/"))) { c.err(`tar: ${name}: Not found in archive\n`); status = 2; }
+        if (o.t) {
+            for (const e of entries) c.out(o.v ? `${modeLetters(e.mode, e.type === "dir")} kali/kali ${String(e.size).padStart(9)} ${strftime("%Y-%m-%d %H:%M", new Date(e.mtime * 1000), false)} ${e.name}\n` : e.name + "\n");
+            return status;
+        }
+        const folders = [];
+        for (const e of entries) {
+            const path = fs.resolve(e.name, where);
+            if (path !== where && !path.startsWith(where === "/" ? "/" : where + "/")) { c.err(`tar: ${e.name}: the name leads out of the folder; skipped\n`); status = 2; continue; }
+            if (o.O) { if (e.type === "file") c.out(e.data); continue; }
+            if (e.type === "dir") { fs.mkdir(path, { parents: true }); fs.chmod(path, e.mode || 0o755); folders.push([path, e.mtime]); }
+            else if (e.type === "file") {
+                if (o.k && fs.exists(path)) { c.err(`tar: ${e.name}: Cannot open: File exists\n`); status = 2; continue; }
+                fs.mkdir(VFS.split(path)[0], { parents: true });
+                fs.writeFile(path, e.data.slice(), { mode: e.mode || 0o644 });
+                fs.lookup(path).mtime = e.mtime * 1000;
+            } else { c.err(`tar: ${e.name}: links and special files are skipped\n`); continue; }
+            if (o.v) c.out(e.name + "\n");
+        }
+        for (const [path, mtime] of folders) if (fs.isDir(path)) fs.lookup(path).mtime = mtime * 1000;
+        fs.changed();
+        return status;
+    });
+
+    add("zip", "wrappers", "make a zip archive: zip -r OUT.zip FOLDER, zip OUT.zip FILE...", async (c) => {
+        const { o, rest } = getopt(c.args, "rqj0123456789", "", { "recurse-paths": "r", quiet: "q", "junk-paths": "j" });
+        if (rest.length < 2) throw new UsageError("usage: zip [-r] [-q] [-j] OUT.zip FILE...   (-r takes folders with all that is in them)");
+        const target = c.path(/\.[^/.]+$/.test(rest[0]) ? rest[0] : rest[0] + ".zip"), items = [];
+        const put = (abs, name) => {
+            const node = fs.lookup(abs);
+            if (!node) { c.err(`\tzip warning: name not matched: ${name}\n`); return; }
+            if (node.type === "file") { if (abs !== target) items.push({ name: o.j ? VFS.split(abs)[1] : name, node }); return; }
+            if (!o.j) items.push({ name: name.replace(/\/*$/, "/"), node });
+            if (o.r) for (const child of fs.readdir(abs)) put(abs === "/" ? "/" + child : abs + "/" + child, name.replace(/\/*$/, "/") + child);
+        };
+        for (const name of rest.slice(1)) put(c.path(name), name.replace(/^\/+/, "").replace(/^(\.\/)+/, "").replace(/(.)\/+$/, "$1"));
+        if (!items.length) { c.err("\nzip error: Nothing to do!\n"); return 12; }
+        /* A zip that is there keeps its other files, as with the real zip. */
+        const fresh = new Set(items.map((item) => item.name)), replaced = new Set();
+        if (fs.isFile(target)) {
+            if (!chef || !registry.byName.has("Unzip")) throw new Failure(`${rest[0]} is there already, and adding to it needs the CyberChef operation Unzip`);
+            const old = await chef.filesFrom(fs.readFile(target), [chef.step("Unzip")]);
+            const kept = [];
+            for (const file of old) {
+                if (fresh.has(file.name)) { replaced.add(file.name); continue; }
+                kept.push({ name: file.name, kept: true, node: { type: file.name.endsWith("/") ? "dir" : "file", data: new Uint8Array(await file.arrayBuffer()), mtime: file.lastModified || Date.now(), mode: file.name.endsWith("/") ? 0o755 : 0o644 } });
+            }
+            items.unshift(...kept);
+        }
+        const u16 = (n) => [n & 255, n >> 8 & 255], u32 = (n) => [n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255];
+        const local = [], central = [];
+        let offset = 0;
+        for (const item of items) {
+            const name = enc(item.name), raw = item.node.type === "file" ? item.node.data : new Uint8Array(0);
+            let packed = raw, method = 0;
+            if (raw.length && !o["0"] && chef && registry.byName.has("Raw Deflate")) {
+                const tried = await chef.chefBytes(raw, [chef.step("Raw Deflate")]);
+                if (tried.length < raw.length) { packed = tried; method = 8; }
+            }
+            const d = new Date(item.node.mtime);
+            const time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, date = Math.max(d.getFullYear() - 1980, 0) << 9 | (d.getMonth() + 1) << 5 | d.getDate();
+            const head = [...u16(20), ...u16(0x0800), ...u16(method), ...u16(time), ...u16(date), ...u32(crc32(raw)), ...u32(packed.length), ...u32(raw.length), ...u16(name.length), ...u16(0)];
+            const attrs = (((item.node.type === "dir" ? 0o40000 : 0o100000) | item.node.mode) * 65536 + (item.node.type === "dir" ? 16 : 0)) >>> 0;
+            local.push(Uint8Array.from([0x50, 0x4b, 3, 4, ...head]), name, packed);
+            central.push(Uint8Array.from([0x50, 0x4b, 1, 2, ...u16(0x031e), ...head, ...u16(0), ...u16(0), ...u16(0), ...u32(attrs), ...u32(offset)]), name);
+            offset += 30 + name.length + packed.length;
+            if (!o.q && !item.kept) c.out(`  ${replaced.has(item.name) ? "updating" : "adding"}: ${item.name} (${method ? `deflated ${Math.round(100 - packed.length * 100 / raw.length)}%` : "stored 0%"})\n`);
+        }
+        const dirSize = central.reduce((n, part) => n + part.length, 0);
+        const end = Uint8Array.from([0x50, 0x4b, 5, 6, ...u16(0), ...u16(0), ...u16(items.length), ...u16(items.length), ...u32(dirSize), ...u32(offset), ...u16(0)]);
+        fs.writeFile(target, concat([...local, ...central, end]));
+        return 0;
+    });
 
     if (!registry || !chef) return;
 

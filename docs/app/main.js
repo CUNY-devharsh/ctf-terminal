@@ -3,9 +3,10 @@
 import { VFS } from "./vfs.js";
 import { Shell, Stream, Sink, Incomplete, UsageError, quote } from "./shell.js";
 import { parse, wordAt } from "./shell-parse.js";
-import { registerCore } from "./cmds-core.js";
+import { registerCore, getopt } from "./cmds-core.js";
 import { registerChef, GROUPS } from "./cmds-chef.js";
 import { registerExtra } from "./cmds-extra.js";
+import { registerManual, PAGES, pageOf, manualPage } from "./manual.js";
 import { buildRegistry, recipeToChef, recipeToCommand } from "./chef-ops.js";
 import { ChefEngine } from "./chef-engine.js";
 import { Term } from "./term.js";
@@ -150,6 +151,7 @@ async function boot() {
     const chef = registerChef(sh, registry, engine, host);
     registerExtra(sh, registry, chef, host);
     chef.nameTheRest();
+    registerManual(sh);
     sh.aliases.set("ll", "ls -l");
     sh.aliases.set("la", "ls -A");
     sh.aliases.set("l", "ls -CF");
@@ -234,7 +236,13 @@ async function boot() {
         if (!at.afterRedirect && text.startsWith("--")) {
             let op = cmd && cmd.op ? registry.byName.get(cmd.op) : null;
             if (!op && at.command === "chef") { const words = line.slice(0, at.start).trim().split(/\s+/); if (words[1]) op = registry.bySlug.get(words[1]) || null; }
-            if (!op) return null;
+            if (!op) {
+                /* An everyday command: the long options its manual page names. */
+                const known = cmd && sh.flagsOf ? sh.flagsOf(cmd.name).filter((flag) => flag.startsWith("--")) : [];
+                if (!known.length) return null;
+                if (!known.includes("--help") && sh.helpSwitch(cmd)) known.push("--help");
+                return { start: at.start, list: known.filter((flag) => flag.startsWith(text)).map((flag) => item(flag)) };
+            }
             const flags = [];
             for (const arg of op.args) { if (arg.type === "label") continue; flags.push("--" + arg.flag); if (arg.type === "boolean") flags.push("--no-" + arg.flag); }
             flags.push("--help");
@@ -311,6 +319,14 @@ async function boot() {
             return { out: show(o.bytes()), err: show(e.bytes()), status };
         },
         selectAll() { xterm.selectAll(); },
+        manual: { PAGES, pageOf, manualPage },
+        /** The switches a command accepts, as its code tells the option reader. Null when it reads its arguments by hand. */
+        async spec(name) {
+            let spec = null;
+            getopt.trace = (given) => { if (!spec) spec = given; };
+            try { await this.run(`${name} --zz-probe-zz`, ""); } finally { getopt.trace = null; }
+            return spec;
+        },
         screen() {
             const buffer = xterm.buffer.active, lines = [];
             for (let n = 0; n < buffer.length; n++) lines.push(buffer.getLine(n).translateToString(true));

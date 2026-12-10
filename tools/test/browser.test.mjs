@@ -172,6 +172,85 @@ const more = [
 ];
 for (const [source, want] of more) check(source, await out(source), want);
 
+/* --------------------------------------------------- the manual pages */
+{
+    /* Every everyday command has a page. The commands that need CyberChef accept the switches their pages name, and no others. */
+    const NEED_CHEF = ["7z", "base58", "binwalk", "bunzip2", "bzcat", "bzip2", "exiftool", "file", "gunzip", "gzip", "hash-identifier", "hashid", "md5sum", "ndisasm", "qrencode", "readelf",
+        "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "shasum", "tesseract", "unzip", "zbarimg", "zcat", "zgrep", "zlib-flate", "chef", "commands", "help", "man", "ops", "recipe", "tar", "zip"];
+    watching = false;      /* a probe hands odd text to an operation, and CyberChef writes about that to the console */
+    const report = await page.evaluate(async (probe) => {
+        const { sh, manual } = window.ctf;
+        const everyday = [...sh.commands.values()].filter((cmd) => cmd.group !== "chef").map((cmd) => cmd.name).sort();
+        const wrong = [];
+        for (const name of everyday) {
+            const man = manual.pageOf(name);
+            if (!man) continue;
+            for (const other of man.see || []) if (!sh.commands.has(other)) wrong.push(`${name}: see also ${other} is not a command`);
+            if (!probe.includes(name)) continue;
+            const spec = await window.ctf.spec(name), documented = sh.flagsOf(name);
+            const letters = spec ? [...new Set((spec.bools + spec.values).split(""))].map((ch) => "-" + ch) : [], longs = spec ? Object.keys(spec.longs).map((word) => "--" + word) : [];
+            const range = documented.includes("-1") && documented.includes("-9") ? "23456789".split("").map((d) => "-" + d) : [];
+            for (const flag of [...letters, ...longs]) if (!documented.includes(flag) && !range.includes(flag)) wrong.push(`${name}: ${flag} is accepted but not on the page`);
+            for (const flag of documented) {
+                if (letters.includes(flag) || longs.includes(flag) || flag === "--help") continue;
+                const r = await window.ctf.run(`${name} ${flag} x`, "");
+                if (/unknown option/.test(r.err)) wrong.push(`${name}: ${flag} is on the page but not accepted`);
+            }
+        }
+        return { count: everyday.length, pages: Object.keys(manual.PAGES).length, missing: everyday.filter((name) => !manual.pageOf(name)), extra: Object.keys(manual.PAGES).filter((name) => !everyday.includes(name)), wrong };
+    }, NEED_CHEF);
+    check("every everyday command has a manual page, and every page a command", [report.count, report.pages, report.missing, report.extra], [144, 144, [], []]);
+    check("the switches of the commands and of their pages are the same", report.wrong, []);
+
+    check("ls --help prints the page of ls", await out("ls --help | head -6"), "NAME\n    ls - list files and folders\n\nUSAGE\n    ls [OPTION]... [FILE]...\n\n");
+    check("man names the switches", await out("man ls | grep -c -- '--group-directories-first'; man grep | grep -c -- '-o, --only-matching'; md5sum --help | grep -c -- '-c, --check'; tar --help | grep -c -- '-z, --gzip'"), "1\n1\n1\n1\n");
+    check("man of an operation still prints the operation", await out("man from-base64 | head -1; man chef-sort | head -1"), "From Base64\nSort\n");
+    check("help NAME is man NAME", await out("help wc | head -2"), "NAME\n    wc - count lines, words and bytes\n");
+    check("a name that is a command and an operation", await out("man sort | tail -1"), /CyberChef also has an operation with this name\. It is the command chef-sort\./);
+    const hint = await run("ls --bogus; md5sum -Z x");
+    check("an unknown switch points to --help", hint.err, "ls: unknown option --bogus\nTry 'ls --help' for the options.\nmd5sum: unknown option -Z\nTry 'md5sum --help' for the options.\n");
+    check("echo and chef keep their own --help", [await out("echo --help"), (await out("chef --help")).startsWith("chef runs CyberChef")], ["--help\n", true]);
+
+    /* The examples of all pages, in the order of the pages, in the home folder. The files they make are taken away again. */
+    const examples = await page.evaluate(async () => {
+        const { sh, fs, manual } = window.ctf, saved = fs.snapshot(), failed = [];
+        let ran = 0;
+        for (const name of Object.keys(manual.PAGES)) {
+            for (const [command, , expect] of manual.pageOf(name).examples || []) {
+                if (expect === "skip") continue;
+                sh.cwd = sh.env.HOME;
+                const r = await window.ctf.run(command, "");
+                ran++;
+                const want = expect === undefined || expect === "browser" ? 0 : expect;
+                if (want !== "any" && r.status !== want) failed.push(`${name}: ${command} -> status ${r.status} ${r.err.split("\n")[0]}`);
+                else if (/command not found/.test(r.err)) failed.push(`${name}: ${command} -> ${r.err.split("\n")[0]}`);
+            }
+        }
+        fs.restore(saved);
+        sh.cwd = sh.env.HOME;
+        return { ran, failed };
+    });
+    watching = true;
+    check("the examples of the manual pages run", examples.failed, []);
+    check(`the number of examples that ran (${examples.ran})`, examples.ran >= 250, true);
+}
+
+/* archives made here and unpacked here: tar with gzip and bzip2, zip with deflate */
+{
+    const made = await run("cd ~; mkdir -p arc/sub; seq 2000 > arc/numbers.txt; echo hi > arc/sub/hi.txt; chmod 755 arc/sub/hi.txt; tar -czvf arc.tar.gz arc; tar -cjf arc.tar.bz2 arc; file -b arc.tar.gz arc.tar.bz2; tar -tzf arc.tar.gz; tar -tf arc.tar.bz2 | wc -l");
+    check("tar makes packed archives", made.status, 0);
+    check("tar makes packed archives: what it printed", made.out, /^arc\/\narc\/numbers\.txt\narc\/sub\/\narc\/sub\/hi\.txt\nGzip.*\nBzip2.*\narc\/\narc\/numbers\.txt\narc\/sub\/\narc\/sub\/hi\.txt\n4\n$/);
+    check("tar unpacks them", await out("cd ~; mkdir t1 t2; tar -xzf arc.tar.gz -C t1; tar -xvf arc.tar.bz2 -C t2 arc/sub; cmp arc/numbers.txt t1/arc/numbers.txt && echo same; stat -c %a t1/arc/sub/hi.txt; ls t2/arc; tar -tvf arc.tar.gz | sed -n 2p | cut -c1-36"), /^arc\/sub\/\narc\/sub\/hi\.txt\nsame\n755\nsub\n-rw-r--r-- kali\/kali {6}8893 \d{4}-\n$/);
+    check("gunzip reads what tar -z wrote", await out("cd ~; gunzip -c arc.tar.gz | tar -tf - | wc -l; zcat arc.tar.gz | file -b -"), /^4\nTAR archive.*\n$/);
+    const zipped = await run("cd ~; zip -r arc.zip arc; unzip -l arc.zip | tail -1; mkdir z1; unzip -q arc.zip -d z1; cmp arc/numbers.txt z1/arc/numbers.txt && echo same; cat z1/arc/sub/hi.txt");
+    check("zip packs with deflate, and unzip reads it", zipped.status, 0);
+    check("zip packs with deflate, and unzip reads it: what it printed", zipped.out, /^ {2}adding: arc\/ \(stored 0%\)\n {2}adding: arc\/numbers\.txt \(deflated \d\d%\)\n {2}adding: arc\/sub\/ \(stored 0%\)\n {2}adding: arc\/sub\/hi\.txt \(stored 0%\)\n.*4 files\nsame\nhi\n$/s);
+    check("zip adds to a zip that is there", await out("cd ~; echo new > extra.txt; zip arc.zip extra.txt; echo changed > arc/sub/hi.txt; zip arc.zip arc/sub/hi.txt; unzip -l arc.zip | tail -1; unzip -p arc.zip arc/sub/hi.txt; unzip -l arc.zip '*.txt' | tail -1; 7z l arc.zip | grep -c extra.txt; unzip -p arc.zip nothere; echo $?"), /^ {2}adding: extra\.txt \(stored 0%\)\n {2}updating: arc\/sub\/hi\.txt \(stored 0%\)\n.*5 files\nchanged\n.*3 files\n1\n11\n$/s);
+    check("checksum lists", await out("cd ~; md5sum arc/numbers.txt arc/sub/hi.txt > sums.md5; md5sum -c sums.md5; echo more >> arc/sub/hi.txt; md5sum -c sums.md5 2>&1; echo $?; md5sum -c --quiet sums.md5 2>/dev/null; sha256sum --tag arc/sub/hi.txt | cut -c1-26; sha256sum arc/numbers.txt | sha256sum -c -"), "arc/numbers.txt: OK\narc/sub/hi.txt: OK\narc/numbers.txt: OK\narc/sub/hi.txt: FAILED\nmd5sum: WARNING: 1 computed checksum did NOT match\n1\narc/sub/hi.txt: FAILED\nSHA256 (arc/sub/hi.txt) = \narc/numbers.txt: OK\n");
+    check("file -b and -i", await out("cd ~; file -b samples/rot.txt arc; file -i samples/rot.txt arc.zip | cut -d' ' -f2-; file --mime-type -b samples/secret.gz; echo hi | file -"), /^ASCII text\ndirectory\ntext\/plain; charset=us-ascii\napplication\/zip.*\napplication\/gzip\n\/dev\/stdin: ASCII text\n$/);
+    await run("cd ~; rm -rf arc arc.tar.gz arc.tar.bz2 arc.zip t1 t2 z1 sums.md5 extra.txt");
+}
+
 /* an operation that refuses its input gives status 1 and says which one */
 watching = false;
 {
@@ -290,6 +369,11 @@ await type("cat samples/lay"); await tab(); await type("| from-hex | from-base64
 check("Tab completes a file", await waitScreen(/flag\{peel_the_layers\}/), /cat samples\/layers\.txt \| from-hex \| from-base64\nflag\{peel_the_layers\}\n┌/);
 await type("rot13 --am"); await tab(); await type("3 -s abc\n");
 check("Tab completes an option", await waitScreen(/\ndef\n/), /rot13 --amount 3 -s abc\ndef\n/);
+await type("ls --group"); await tab(); await type("-1 /\n");
+check("Tab completes an option of an everyday command", await waitScreen(/--group-directories-first -1 \/\nhome\ntmp\n/), /ls --group-directories-first -1 \/\nhome\ntmp\n/);
+await type("ls -lh --si samples/secret.gz\n");
+check("ls with its switches on the screen", await waitScreen(/secret\.gz\n┌/), /-rw-r--r-- 1 kali kali \d+ \w{3} [ \d]\d [\d:]{5} .*samples\/secret\.gz\n/);
+await type("clear\n");
 await type("from-base"); await tab(); await tab();
 check("Tab twice lists the choices", await waitScreen(/from-base92\s*\n┌──\(kali㉿ctf\)-\[~\]\n└─\$ from-base$/), /from-base32\s+from-base45[\s\S]*┌──\(kali㉿ctf\)-\[~\]\n└─\$ from-base$/);
 await page.keyboard.press("Control+c");

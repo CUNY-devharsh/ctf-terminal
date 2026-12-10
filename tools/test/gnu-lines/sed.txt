@@ -1,0 +1,82 @@
+sed 's/o/0/' f.txt | head -3
+sed 's/o/0/g' f.txt | head -3
+sed -n '2,4p' f.txt
+sed -n '$p' f.txt
+sed '1d' pat.txt
+sed '/t/d' f.txt
+sed '2,$d' f.txt
+sed -n '/two/,/four/p' f.txt
+sed 's/\(o\)\(n\)/\2\1/' pat.txt f.txt | head -3
+sed -E 's/(t)(w)/\2\1/' pat.txt
+sed 's/e/[&]/g' pat.txt
+sed -n 's/t/T/p' f.txt
+sed 's/E/x/I' pat.txt
+sed 's/e/X/2' f.txt | sed -n '3p;7p;11p'
+sed 's/e/X/2g' f.txt | sed -n '3p;11p'
+sed -e 's/o/0/' -e 's/e/3/' pat.txt
+sed 's/o/0/;s/e/3/' pat.txt
+sed -n '1p;3p' f.txt
+sed -n '2{p}' f.txt 2>/dev/null; echo $?
+sed 3q f.txt
+sed -n '$=' f.txt
+sed = pat.txt
+sed '2a added line' pat.txt
+sed '1i first' pat.txt
+sed '2c changed' pat.txt
+sed '/two/a\  indented' pat.txt
+sed '$a end' pat.txt
+sed '1,2c both gone' f.txt | head -2
+sed 'a ---' pat.txt
+sed y/abc/xyz/ dup.txt | head -3
+sed 'y/to/TO/' pat.txt
+sed -n '2,+2p' f.txt
+sed -n '1~4p' f.txt
+sed -n '2~3p' f.txt
+sed -n '0~5p' f.txt
+sed '2!d' f.txt
+sed -n '/e$/!p' f.txt
+sed 's|/|-|g' pw.txt | head -1
+sed 's#:#,#g' pw.txt | tail -1
+sed 's/a\/b/x/' pat.txt
+sed -n '\,index,p' log.txt
+sed 's/[0-9]\{3\}$/N/' log.txt | head -2
+sed -E 's/[0-9]{3}$/N/' log.txt | head -2
+sed -r 's/^(\w+) (\S+)/\2 \1/' log.txt | head -2
+sed 's/^/> /' pat.txt
+sed 's/$/!/' pat.txt
+sed 's/\t/,/g' tabs.txt
+sed 's/,/\n/g' csv.txt | head -3
+sed 's/.*/\U&/' pat.txt 2>/dev/null | head -1 | wc -c
+sed -n '/GET/{/200/p}' log.txt 2>/dev/null | wc -l
+sed -ne '5p' f.txt
+sed -nE '/^(one|two)$/p' f.txt
+sed --quiet --expression='3p' f.txt
+sed -n -f /dev/stdin f.txt < pat.txt 2>/dev/null | wc -l
+cp f.txt /tmp/s1.txt; sed -i 's/one/ONE/' /tmp/s1.txt; head -1 /tmp/s1.txt
+cp f.txt /tmp/s2.txt; sed -i.bak '1d' /tmp/s2.txt; head -1 /tmp/s2.txt /tmp/s2.txt.bak
+cp f.txt /tmp/s3.txt; sed -n -i '1,2p' /tmp/s3.txt; cat /tmp/s3.txt
+cp f.txt /tmp/s4.txt; sed --in-place=.orig -e '2,$d' /tmp/s4.txt; cat /tmp/s4.txt; wc -l < /tmp/s4.txt.orig
+sed -s -n '$p' f.txt pat.txt
+sed -n '$p' f.txt pat.txt
+sed 's/one/1/' < f.txt | head -1
+cat f.txt | sed -n '1p'
+sed '' pat.txt
+sed -n p pat.txt
+sed '2q5' f.txt; echo $?
+sed 's/x/y/' noeol.txt
+sed -x pat.txt 2>/dev/null; echo $?
+sed 's/a/b' pat.txt 2>/dev/null; echo $?
+sed 'k' pat.txt 2>/dev/null; echo $?
+sed -n '/one/,/three/{=;p}' f.txt 2>/dev/null | wc -l
+sed 's/ *$//' sp.txt
+sed '/^$/d' blank.txt
+sed -n '/two/=' f.txt
+sed '$!d' f.txt
+sed -n '$!p' pat.txt
+sed '1!G;h;$!d' pat.txt 2>/dev/null | wc -l
+sed 's/\./-/g' ver.txt | head -2
+sed 's/[aeiou]//g' pat.txt
+sed -E 's/(.)(.)/\2\1/g' pat.txt
+sed 's/t/&&/' pat.txt
+sed 's/t/\&/' pat.txt
+sed 's/w/\\/' pat.txt

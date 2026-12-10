@@ -23,7 +23,8 @@ export const HELP = `This terminal runs in your browser. Your files and commands
 It has two kinds of commands.
 
 1. Everyday commands, as on Kali: ls cd cat echo grep sort uniq cut tr sed awk
-   head tail wc xxd strings base64 find file diff dd and more. Type: commands
+   head tail wc xxd strings base64 find file diff dd tar zip and more. They take
+   the usual switches: ls -la, grep -rn, sort -k 2n. Type: commands
    Some are made for capture the flag work: xortool, pngcheck, factor, zbarimg,
    tesseract, binwalk, exiftool, hashid, 7z.
 
@@ -32,13 +33,14 @@ It has two kinds of commands.
 
 Find an operation      ops base64          ops -c hashing        ops -a
 Find any command       apropos WORD, or the Commands panel beside the terminal
-Read its help          man from-base64     from-base64 --help
+Read its help          man ls     ls --help     man from-base64     from-base64 --help
 Run it on text         from-base64 -s 'aGVsbG8='
 Run it on a file       from-base64 < secret.txt      from-base64 -i secret.txt
 Chain operations       cat secret.txt | from-hex | gunzip | rot13
 Same name twice        sort is the Linux command, chef-sort is the operation
 Let CyberChef guess    magic -s 'aGVsbG8gd29ybGQ='
 Save the result        from-base64 < in.txt > out.bin       or -o out.bin
+Take a folder out      zip -r work.zip work, then: download work.zip
 See the last recipe    recipe              open it in CyberChef: cyberchef
 
 Options have the names CyberChef shows, in lower case with dashes:
@@ -391,7 +393,11 @@ export function registerChef(sh, registry, engine, host) {
     const manual = (c, name) => {
         const cmd = sh.commands.get(name);
         if (cmd && cmd.op && registry.byName.has(cmd.op)) { c.out(manPage(registry.byName.get(cmd.op), c.cols)); return 0; }
-        if (cmd && cmd.group !== "chef") { c.out(`${name}\n    ${cmd.summary}\n`); if (registry.bySlug.has(name)) c.out(`\nCyberChef also has an operation with this name. It is the command chef-${name}. Its help: man chef-${name}\n`); return 0; }
+        if (cmd && cmd.group !== "chef") {
+            c.out((sh.manual && sh.manual(cmd, c.cols)) || `${name}\n    ${cmd.summary}\n`);
+            if (registry.bySlug.has(name)) c.out(`CyberChef also has an operation with this name. It is the command chef-${name}. Its help: man chef-${name}\n`);
+            return 0;
+        }
         const found = findOp(registry, name);
         if (found.op) { c.out(manPage(found.op, c.cols)); return 0; }
         c.err(`No manual entry for ${name}\n`);
@@ -430,13 +436,42 @@ export function registerChef(sh, registry, engine, host) {
 
     const wrap1 = (name, summary, run) => sh.register(name, run, { summary, group: "wrappers" });
 
-    const sum = (name, opName, argv, label) => wrap1(name, `${label} checksum of files or of what is piped in`, async (c) => {
-        const files = c.args.filter((arg) => !arg.startsWith("-"));
+    const sum = (name, opName, argv, label) => wrap1(name, `${label} checksum of files or of what is piped in: ${name} FILE, ${name} -c LIST`, async (c) => {
+        const { o, rest } = getopt(c.args, "cbtw", "", { check: "c", binary: "b", text: "t", tag: "tag", quiet: "quiet", status: "status", warn: "w", "ignore-missing": "missing", strict: "strict" });
+        const hashOf = async (data) => (await chefText(data, [step(opName, argv)])).trim();
         let status = 0;
-        for (const file of files.length ? files : ["-"]) {
+        if (o.c) {
+            /* Check a list: each line is a checksum, two spaces and a file name, as this command prints them. */
+            let bad = 0, unread = 0, lines = 0, malformed = 0;
+            for (const list of rest.length ? rest : ["-"]) {
+                let text;
+                try { text = bin(await dataOf(c, list)); } catch (e) { if (e instanceof FsError) { c.err(`${name}: ${list}: ${e.reason}\n`); status = 1; continue; } throw e; }
+                for (const line of text.split("\n")) {
+                    if (line.trim() === "" || line.startsWith("#")) continue;
+                    const std = /^([0-9a-fA-F]+) [ *](.+)$/.exec(line), bsd = std ? null : /^[A-Z0-9-]+ \((.+)\) = ([0-9a-fA-F]+)$/.exec(line);
+                    if (!std && !bsd) { malformed++; continue; }
+                    const want = (std ? std[1] : bsd[2]).toLowerCase(), file = std ? std[2] : bsd[1];
+                    lines++;
+                    let data;
+                    try { data = fs.readFile(c.path(file)); } catch (e) { if (!(e instanceof FsError)) throw e; if (o.missing) continue; unread++; if (!o.status) { c.err(`${name}: ${file}: ${e.reason}\n`); c.out(`${file}: FAILED open or read\n`); } continue; }
+                    const ok = (await hashOf(data)) === want;
+                    if (!ok) bad++;
+                    if (!o.status && !(ok && o.quiet)) c.out(`${file}: ${ok ? "OK" : "FAILED"}\n`);
+                }
+            }
+            if (!lines && !malformed) { c.err(`${name}: no properly formatted checksum lines found\n`); return 1; }
+            if (!o.status) {
+                if (malformed) c.err(`${name}: WARNING: ${malformed} line${malformed === 1 ? " is" : "s are"} improperly formatted\n`);
+                if (unread) c.err(`${name}: WARNING: ${unread} listed file${unread === 1 ? "" : "s"} could not be read\n`);
+                if (bad) c.err(`${name}: WARNING: ${bad} computed checksum${bad === 1 ? "" : "s"} did NOT match\n`);
+            }
+            return bad || unread || (o.strict && malformed) || status ? 1 : 0;
+        }
+        for (const file of rest.length ? rest : ["-"]) {
             let data;
             try { data = await dataOf(c, file); } catch (e) { if (e instanceof FsError) { c.err(`${name}: ${file}: ${e.reason}\n`); status = 1; continue; } throw e; }
-            c.out((await chefText(data, [step(opName, argv)])).trim() + "  " + file + "\n");
+            const hash = await hashOf(data);
+            c.out(o.tag ? `${label.replace("-", "")} (${file}) = ${hash}\n` : `${hash} ${o.b ? "*" : " "}${file}\n`);
         }
         return status;
     });
@@ -447,32 +482,35 @@ export function registerChef(sh, registry, engine, host) {
     sum("sha384sum", "SHA2", ["--size", "384"], "SHA-384");
     sum("sha512sum", "SHA2", ["--size", "512"], "SHA-512");
 
-    wrap1("file", "say what kind of data a file holds", async (c) => {
-        const names = c.args.filter((arg) => arg === "-" || !arg.startsWith("-"));
-        if (!names.length) throw new UsageError("usage: file FILE...   (file - reads what is piped in)");
+    wrap1("file", "say what kind of data a file holds: file FILE, file -b FILE, file -i FILE", async (c) => {
+        /* A lone - is what is piped in, so it is kept away from the options. */
+        const { o, rest } = getopt(c.args.map((arg) => (arg === "-" ? " -" : arg)), "bi", "", { brief: "b", mime: "i", "mime-type": "mime-type" });
+        const names = rest.map((arg) => (arg === " -" ? "-" : arg));
+        if (!names.length) throw new UsageError("usage: file [-b] [-i] FILE...   (file - reads what is piped in)");
         let status = 0;
         for (let name of names) {
             let data;
             if (name === "-") { data = await c.input(); name = "/dev/stdin"; }
-            else {
+            const say = (kind, mime) => c.out(`${o.b ? "" : name + ": "}${o.i || o["mime-type"] ? mime : kind}\n`);
+            if (data === undefined) {
                 const abs = c.path(name);
-                if (!fs.exists(abs)) { c.out(`${name}: cannot open (No such file or directory)\n`); status = 1; continue; }
-                if (fs.isDir(abs)) { c.out(`${name}: directory\n`); continue; }
+                if (!fs.exists(abs)) { c.out(`${o.b ? "" : name + ": "}cannot open (No such file or directory)\n`); status = 1; continue; }
+                if (fs.isDir(abs)) { say("directory", "inode/directory"); continue; }
                 data = fs.readFile(abs);
             }
-            if (!data.length) { c.out(`${name}: empty\n`); continue; }
+            if (!data.length) { say("empty", "inode/x-empty"); continue; }
             const text = await chefText(data.subarray(0, 65536), [step("Detect File Type")]);
             const type = /File type:\s*(.+)/.exec(text), mime = /MIME type:\s*(.+)/.exec(text), ext = /Extension:\s*(.+)/.exec(text);
-            if (type) { c.out(`${name}: ${type[1].trim()}${ext || mime ? " (" + [ext && ext[1].trim(), mime && mime[1].trim()].filter(Boolean).join(", ") + ")" : ""}\n`); continue; }
+            if (type) { say(`${type[1].trim()}${ext || mime ? " (" + [ext && ext[1].trim(), mime && mime[1].trim()].filter(Boolean).join(", ") + ")" : ""}`, mime ? mime[1].trim() : "application/octet-stream"); continue; }
             if (!looksBinary(data) && isUtf8(data)) {
-                const sample = bin(data.subarray(0, 4096));
-                let kind = /[\x80-\xff]/.test(bin(data)) ? "UTF-8 text" : "ASCII text";
+                const sample = bin(data.subarray(0, 4096)), wide = /[\x80-\xff]/.test(bin(data));
+                let kind = wide ? "UTF-8 text" : "ASCII text";
                 if (/^#!/.test(sample)) kind = "script, " + kind;
                 else if (/^\s*[{[]/.test(sample)) { try { JSON.parse(show(data)); kind = "JSON data"; } catch { /* plain text */ } }
-                c.out(`${name}: ${kind}${sample.includes("\r\n") ? ", with CRLF line terminators" : ""}\n`);
+                say(`${kind}${sample.includes("\r\n") ? ", with CRLF line terminators" : ""}`, `${kind === "JSON data" ? "application/json" : "text/plain"}${o["mime-type"] ? "" : "; charset=" + (wide ? "utf-8" : "us-ascii")}`);
                 continue;
             }
-            c.out(`${name}: data\n`);
+            say("data", `application/octet-stream${o["mime-type"] ? "" : "; charset=binary"}`);
         }
         return status;
     });
@@ -537,8 +575,14 @@ export function registerChef(sh, registry, engine, host) {
     if (has("Unzip")) {
         wrap1("unzip", "unpack a .zip file: unzip FILE.zip, -l lists, -d FOLDER, -P PASSWORD", async (c) => {
             const { o, rest } = getopt(c.args, "lpqo", "dP", {});
-            if (!rest.length) throw new UsageError("usage: unzip [-l] [-p] [-d FOLDER] [-P PASSWORD] FILE.zip");
-            const files = await filesFrom(fs.readFile(c.path(rest[0])), [step("Unzip", o.P === undefined ? [] : ["--password", o.P])]);
+            if (!rest.length) throw new UsageError("usage: unzip [-l] [-p] [-q] [-d FOLDER] [-P PASSWORD] FILE.zip [NAME]...");
+            let files = await filesFrom(fs.readFile(c.path(rest[0])), [step("Unzip", o.P === undefined ? [] : ["--password", o.P])]);
+            if (rest.length > 1) {
+                /* Names after the archive pick the files to list or unpack. A * stands for any text. */
+                const wanted = rest.slice(1).map((name) => new RegExp("^" + name.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$"));
+                files = files.filter((file) => wanted.some((re) => re.test(file.name)));
+                if (!files.length) { c.err(`unzip: no file in ${rest[0]} is called ${rest.slice(1).join(" or ")}\n`); return 11; }
+            }
             if (o.l) {
                 c.out("  Length  Name\n--------  ----\n" + files.map((file) => String(file.size).padStart(8) + "  " + file.name).join("\n") + `\n--------  -------\n${String(files.reduce((n, f) => n + f.size, 0)).padStart(8)}  ${files.length} file${files.length === 1 ? "" : "s"}\n`);
                 return 0;
@@ -549,27 +593,9 @@ export function registerChef(sh, registry, engine, host) {
             return 0;
         });
     }
-    if (has("Untar")) {
-        wrap1("tar", "list or unpack a tar file: tar -tf FILE.tar, tar -xzf FILE.tar.gz -C FOLDER", async (c) => {
-            const args = c.args.slice();
-            if (args[0] && !args[0].startsWith("-")) args[0] = "-" + args[0];
-            const { o, rest } = getopt(args, "xtczjvk", "fC", {});
-            if (o.c) { c.err("tar: this terminal cannot make tar files with this command. Pack one file with: chef tar --filename NAME < FILE > FILE.tar\n"); return 2; }
-            if (!o.x && !o.t) throw new UsageError("use -t to list or -x to unpack, with -f FILE");
-            const data = await dataOf(c, o.f);
-            const packed = o.z || (o.f && /\.t?gz$/i.test(o.f)) || (data[0] === 0x1f && data[1] === 0x8b);
-            const bz = o.j || (o.f && /\.bz2$/i.test(o.f));
-            const steps = (packed ? [step("Gunzip")] : bz ? [step("Bzip2 Decompress")] : []).concat([step("Untar")]);
-            const files = await filesFrom(data, steps);
-            if (o.t) { c.out(files.map((file) => file.name).join("\n") + (files.length ? "\n" : "")); return 0; }
-            await saveFiles(c, files.filter((file) => !rest.length || rest.includes(file.name)), o.C === undefined ? "." : o.C, !o.v);
-            return 0;
-        });
-    }
-    wrap1("zip", "making zip files is done with the Zip operation", (c) => { c.err("zip: pack one file with: chef zip --filename NAME < FILE > FILE.zip\n"); return 2; });
     if (has("Extract EXIF")) wrap1("exiftool", "show the EXIF data of an image file", async (c) => { if (!c.args.length) throw new UsageError("usage: exiftool FILE"); c.out((await chefText(fs.readFile(c.path(c.args[c.args.length - 1])), [step("Extract EXIF")])).replace(/\n?$/, "\n")); });
     if (has("Scan for Embedded Files")) wrap1("binwalk", "look for files hidden inside a file: binwalk FILE, -e extracts them", async (c) => {
-        const { o, rest } = getopt(c.args, "eM", "", { extract: "e" });
+        const { o, rest } = getopt(c.args, "e", "", { extract: "e" });
         if (!rest.length) throw new UsageError("usage: binwalk [-e] FILE");
         const data = fs.readFile(c.path(rest[0]));
         c.out((await chefText(data, [step("Scan for Embedded Files")])).replace(/\n?$/, "\n"));

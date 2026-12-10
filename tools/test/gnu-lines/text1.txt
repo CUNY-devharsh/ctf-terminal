@@ -1,0 +1,68 @@
+cat f.txt | head -3
+cat -n f.txt | head -3
+cat -n blank.txt
+cat -b blank.txt
+cat -s blank.txt
+cat -sn blank.txt
+cat -A tabs.txt
+cat -E noeol.txt
+cat -T tabs.txt
+cat -v ctl.txt
+cat -A ctl.txt
+cat -e ctl.txt
+cat -t ctl.txt
+cat -n f.txt noeol.txt | tail -4
+cat -bE blank.txt noeol.txt
+cat --number --show-ends noeol.txt
+cat --squeeze-blank --number-nonblank blank.txt
+nl f.txt | head -3
+nl blank.txt
+nl -ba blank.txt
+nl -bn blank.txt
+nl -w 3 -s ': ' f.txt | head -3
+nl -n ln f.txt | head -2
+nl -n rz -w 4 f.txt | head -2
+nl -v 10 -i 5 f.txt | head -3
+nl -ba -w2 -s' ' noeol.txt
+head f.txt
+head -n 3 f.txt
+head -3 f.txt
+head -n -10 f.txt
+head -n -3 f.txt | tail -2
+head --lines=-10 f.txt
+head -c 5 f.txt
+head -c -60 f.txt
+head -n 2 f.txt n.txt
+head -q -n 1 f.txt n.txt
+head -v -n 1 f.txt
+head -n 1K f.txt | wc -l
+head -c 1b long.txt | wc -c
+head -n 0 f.txt
+tail f.txt | head -2
+tail -n 3 f.txt
+tail -3 f.txt
+tail -n +11 f.txt
+tail -c 8 f.txt
+tail -c +60 f.txt
+tail -n 1 noeol.txt
+tail -q -n 1 f.txt noeol.txt
+tail -n 2 f.txt n.txt
+wc f.txt
+wc -l f.txt
+wc -w f.txt
+wc -c f.txt
+wc -m f.txt
+wc -L f.txt
+wc -lw f.txt
+wc -wl f.txt
+wc -cm ctl.txt
+wc f.txt n.txt
+wc -l f.txt n.txt long.txt
+wc -L long.txt tabs.txt
+wc empty.txt
+cat f.txt | wc
+cat f.txt | wc -l
+cat f.txt | wc -lc
+wc -l < f.txt
+wc --lines --words f.txt
+wc -L tabs.txt

@@ -1,0 +1,35 @@
+seq 5 | xargs
+seq 5 | xargs -n 2
+seq 5 | xargs -n2 echo n
+printf 'a b\nc d\n' | xargs -L 1 echo L
+printf 'a b\nc d\n' | xargs -I {} echo '<{}>'
+printf 'a b\nc d\n' | xargs -I@ echo @-@
+printf 'one\0two words\0' | xargs -0 -n 1 echo z
+printf 'a,b c,d\n' | xargs -d , -n 1 echo
+printf 'x y' | xargs -t echo 2>&1
+printf '' | xargs echo empty
+printf '' | xargs -r echo empty; echo $?
+seq 3 | xargs -I N sh -c 'echo N; exit 1'; echo $?
+echo f.txt pat.txt | xargs wc -l
+seq 4 | xargs -0r echo | wc -l
+echo a | xargs --max-args=1 --verbose echo 2>&1
+sh -c 'echo before; exit 3; echo after'; echo $?
+bash -c 'exit 7'; echo "status $?"
+printf 'echo in script\nexit 4\necho not here\n' > /tmp/s.sh; sh /tmp/s.sh; echo $?
+basename /a/b/c.txt; basename /a/b/c.txt .txt; basename -s .txt /x/y.txt z.txt; basename -a /a/b /c/d; basename /; basename a/b/
+dirname /a/b/c.txt a b/ /x / // a//b//
+paste - - < f.txt | head -2
+paste -d, - - - < f.txt
+tr -cd '[:print:]' < ctl.txt
+printf '%e\n' 12345.678
+printf '%g %g %g\n' 100000 1000000 0.0001
+printf '%.3g|%10.2e|%-8g|\n' 3.14159 2.5 7
+sed 's/t/&&/' pat.txt
+sed -n '/GET/{/200/p;}' log.txt
+sed '1!G;h;$!d' pat.txt
+sed 's/.*/\U&/' pat.txt
+sed -E 's/(\w+)/\L\u\1/g' log.txt | tail -2
+sed $'1d\ns/t/T/' pat.txt
+sed $'2i\\\ninserted' pat.txt
+sed $'1a\\\nline A\\\nline B' pat.txt
+sed $'# a comment\n2d' pat.txt

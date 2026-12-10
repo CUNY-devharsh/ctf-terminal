@@ -1,0 +1,167 @@
+grep two f.txt
+grep -n e f.txt | head -3
+grep -c e f.txt
+grep -v e f.txt
+grep -i ERROR log.txt
+grep -w one f.txt
+grep -x one f.txt
+grep -o 'e.' f.txt | head -3
+grep -e two -e ten f.txt
+grep -f pat.txt f.txt
+grep -ie error -e disk log.txt
+grep -E 'two|ten' f.txt
+grep 't\(wo\|en\)' f.txt
+grep -F 'index.html' log.txt
+grep -c -v GET log.txt
+grep -l needle f.txt sub/deep.txt sub/other.log
+grep -L needle f.txt sub/deep.txt
+grep needle sub/deep.txt sub/other.log
+grep -h needle sub/deep.txt sub/other.log
+grep -H two f.txt
+grep -r needle sub | sort
+grep -rn needle . | sort
+grep -r needle | sort
+grep -r --include='*.log' needle . | sort
+grep -r --exclude='*.log' needle . | sort
+grep -rl needle . | sort
+grep -A1 two f.txt
+grep -B1 two f.txt
+grep -C1 -n six f.txt
+grep -A1 -e two -e five f.txt
+grep -m 2 e f.txt
+grep -b two f.txt
+grep -ob 'e' f.txt | head -3
+grep -q two f.txt; echo $?
+grep -q zzz f.txt; echo $?
+grep zzz f.txt; echo $?
+grep two nothere.txt 2>/dev/null; echo $?
+grep -s two nothere.txt f.txt; echo $?
+grep needle bin.dat
+grep -a needle bin.dat | cat -v
+grep -c needle bin.dat
+grep -I needle bin.dat; echo $?
+grep -n '^$' blank.txt
+grep -c '' f.txt
+grep '[[:digit:]]' log.txt | head -2
+grep -E '^(GET|POST) /[a-z]+ [0-9]{3}$' log.txt
+grep -P '\d{3}$' log.txt | wc -l
+grep -oE '[0-9]+$' log.txt | sort -u
+grep -- -3 n.txt
+cat f.txt | grep -n ten
+grep --color=never two f.txt
+grep --color=always two f.txt | cat -v
+grep -on --color=always t pat.txt | cat -v
+grep -i --count error log.txt
+sort f.txt | head -3
+sort -r f.txt | head -3
+sort -n n.txt
+sort -g n.txt
+sort -nr n.txt
+sort -u dup.txt
+sort -f dup.txt
+sort -fu dup.txt
+sort -h sizes.txt
+sort -V ver.txt
+sort -M mon.txt
+sort -t , -k 2 csv.txt
+sort -t , -k 2n csv.txt
+sort -t , -k 2,2n -k 1,1r csv.txt
+sort -t , -k 3,3 -k 2,2n csv.txt
+sort -t, -k3 csv.txt
+sort -k 2 sp.txt
+sort -k 2n sp.txt
+sort -k 2,2n sp.txt
+sort -k 1,1 -k 2n sp.txt
+sort -k 1,1 -k 2,2nr sp.txt
+sort -b -k 1,1 sp.txt
+sort -s -k 1,1 sp.txt
+sort -n -k 2 sp.txt
+sort -rn -k 2 sp.txt
+sort -t: -k3n pw.txt | cut -d: -f1
+sort -t: -k3,3nr pw.txt | cut -d: -f1,3
+sort -c f.txt; echo $?
+sort -c pat.txt 2>/dev/null; echo $?
+sort f.txt | sort -c; echo $?
+sort -u -c dup.txt 2>/dev/null; echo $?
+sort -o /tmp/sorted.txt f.txt; head -2 /tmp/sorted.txt
+sort f.txt n.txt | wc -l
+sort -d ctl.txt f.txt | head -2
+sort -m pat.txt pat.txt
+sort noeol.txt
+cat f.txt | sort | tail -1
+sort -t , -k 2 -u csv.txt
+sort -t , -k 2,2 -u csv.txt
+sort -k 2 -r sp.txt
+uniq dup.txt
+uniq -c dup.txt
+uniq -d dup.txt
+uniq -u dup.txt
+uniq -i dup.txt
+uniq -ci dup.txt
+uniq -D dup.txt
+uniq -f 1 sp.txt
+uniq -s 1 dup.txt
+uniq -w 1 f.txt
+sort dup.txt | uniq -c | sort -rn
+uniq dup.txt /tmp/u.txt; cat /tmp/u.txt
+cut -d, -f1 csv.txt
+cut -d, -f1,3 csv.txt
+cut -d, -f2- csv.txt
+cut -d, -f-2 csv.txt
+cut -d: -f1,7 pw.txt
+cut -c1-3 f.txt | head -3
+cut -c2 f.txt | head -3
+cut -c3- f.txt | head -3
+cut -b1,3 f.txt | head -2
+cut -f2 tabs.txt
+cut -d, -f2 --complement csv.txt
+cut -d, -f1,3 --output-delimiter=' | ' csv.txt
+cut -d, -s -f2 f.txt csv.txt
+cut -d, -f5 csv.txt
+cut -d' ' -f2 sp.txt
+tr a-z A-Z < f.txt | head -2
+tr -d aeiou < f.txt | head -3
+tr -s '\n' < blank.txt
+tr -cd '[:digit:]\n' < log.txt
+tr '[:lower:]' '[:upper:]' < pat.txt
+tr -d '[:space:]' < pat.txt
+tr -c '[:alnum:]' _ < pat.txt
+tr -cd '[:print:]' < ctl.txt
+tr -d '[:cntrl:]' < ctl.txt | cat -v
+tr ':' '\t' < pw.txt | head -1
+tr -s ' ' < sp.txt
+tr abc x < dup.txt | head -3
+tr -ds a c < dup.txt
+fold -w 20 long.txt | head -5
+fold -s -w 20 long.txt | head -5
+fold -w 30 -s long.txt | tail -5
+fold f.txt | wc -l
+fold -b -w 10 pw.txt | head -3
+paste f.txt n.txt | head -3
+paste -d, f.txt n.txt | head -3
+paste -s -d, pat.txt
+paste -s pat.txt
+paste -sd+ n.txt
+paste - - < f.txt | head -2
+seq 5
+seq 2 5
+seq 0 5 20
+seq 5 -1 1
+seq -w 8 11
+seq -s, 1 5
+seq 1 0.5 3
+seq 0.1 0.1 0.5
+seq -f '%03g' 1 3
+seq -f 'file%g.txt' 2
+seq -f '%.2f' 1 3
+seq -f '%e' 1 2
+seq 10 1
+seq -2 2
+seq -w -1 1
+seq 1.5
+seq 3 3
+printf '%e\n' 12345.678
+printf '%g %g %g\n' 100000 1000000 0.0001
+printf '%G\n' 0.00001234
+printf '%.3g|%10.2e|%-8g|\n' 3.14159 2.5 7
+printf '%5.1f|%05d|%+d|%x|%o|%c|%5s|%-5s|\n' 3.14159 42 7 255 8 hello ab cd

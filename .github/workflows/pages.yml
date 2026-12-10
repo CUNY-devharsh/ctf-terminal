@@ -15,7 +15,7 @@
 #   - on a push that changes docs/, tools/ or this file
 #   - when you press Run workflow on the Actions page
 #
-# A run takes about two minutes. The site is published only when every test
+# A run takes two to four minutes. The site is published only when every test
 # passes.
 name: Publish CTF Terminal
 
@@ -44,6 +44,8 @@ jobs:
         run: |
           node tools/test/shell.test.mjs
           node tools/test/extra.test.mjs
+          node tools/test/gnu.test.mjs
+          node tools/test/manual.test.mjs
       - name: Build the site
         run: bash tools/build-site.sh "$GITHUB_WORKSPACE/site"
       - name: Test the list of operations

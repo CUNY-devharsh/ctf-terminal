@@ -1,0 +1,142 @@
+mkdir -v w; mkdir -pv w/a/b/c; mkdir -p w/a/b/c; echo $?
+mkdir w 2>/dev/null; echo $?
+mkdir w/x/y 2>/dev/null; echo $?
+mkdir -m 700 w/priv; stat -c '%a %F' w/priv
+mkdir -pv w/p1/p2 w/p3
+rmdir -v w/p3; rmdir -pv w/p1/p2
+rmdir w/a 2>/dev/null; echo $?
+rmdir --ignore-fail-on-non-empty w/a; echo $?
+rmdir -p w/a/b/c; ls w
+touch w/t1 w/t2; ls w
+touch -c w/nope; ls w
+touch -d '2024-01-15 10:30:00' w/t1; stat -c '%y' w/t1
+touch -t 202402291234.56 w/t2; stat -c '%y %Y' w/t2
+touch -r w/t1 w/t3; stat -c '%Y' w/t3
+touch -d @86400 w/t3; stat -c '%Y %y' w/t3
+touch -d '2020-05-05' w/t3; stat -c '%y' w/t3
+touch -d '2021-06-07T08:09:10Z' w/t3; stat -c '%Y' w/t3
+touch -d '2021-06-07 08:09:10 +0200' w/t3; stat -c '%Y' w/t3
+touch -t 12251830 w/t3; stat -c '%y' w/t3 | cut -c6-19
+touch -d bogus w/t3 2>/dev/null; echo $?
+cp -v f.txt w/c1; cp -v f.txt pat.txt w
+cp -n pat.txt w/c1; head -1 w/c1
+cp pat.txt w/c1; head -1 w/c1
+cp -rv sub w/subcopy
+cp -r sub w/subcopy; ls w/subcopy
+cp sub w/x 2>/dev/null; echo $?
+cp f.txt nothere/x 2>/dev/null; echo $?
+cp nothere w 2>/dev/null; echo $?
+cp f.txt f.txt 2>/dev/null; echo $?
+cp -t w csv.txt sp.txt; ls w | head -20
+cp -p w/t1 w/t1p; stat -c '%Y' w/t1p
+cp -a sub w/arch; stat -c '%a' w/arch
+cp -u pat.txt w/c1; echo $?
+cp -T f.txt w/tfile; wc -l < w/tfile
+cp f.txt pat.txt w/tfile 2>/dev/null; echo $?
+mv -v w/c1 w/c2; mv -v w/c2 w/subcopy
+mv -n w/f.txt w/pat.txt; head -1 w/pat.txt
+mv w/f.txt w/renamed; ls w | tr '\n' ' '
+mv w/renamed w/pat.txt w/a 2>/dev/null; echo $?
+mv -t w/subcopy w/renamed w/pat.txt; ls w/subcopy
+mv w/subcopy w/sub2; ls w/sub2 | wc -l
+mv nothere w 2>/dev/null; echo $?
+mv w w/inside 2>/dev/null; echo $?
+rm -v w/t1p w/t3
+rm w/nope 2>/dev/null; echo $?
+rm -f w/nope; echo $?
+rm w/sub2 2>/dev/null; echo $?
+rm -d w/sub2 2>/dev/null; echo $?
+mkdir w/e; rm -dv w/e
+rm -rv w/arch
+rm -r w/sub2 w/priv; ls w | tr '\n' ' '
+echo y | rm -i w/t2 2>/dev/null; ls w | tr '\n' ' '
+echo n | rm -i w/t1 2>/dev/null; ls w | tr '\n' ' '
+printf 'y\ny\ny\ny\n' | rm -ri w/a 2>/dev/null; ls w | tr '\n' ' '
+echo n | cp -i pat.txt w/t1 2>/dev/null; wc -c < w/t1
+echo y | cp -i pat.txt w/t1 2>/dev/null; wc -c < w/t1
+echo y | mv -i w/tfile w/t1 2>/dev/null; wc -l < w/t1
+rm -rf w; ls w 2>/dev/null; echo $?
+mkdir m; touch m/f; chmod 600 m/f; stat -c '%a %A' m/f
+chmod +x m/f; stat -c '%a' m/f
+chmod -x m/f; stat -c '%a' m/f
+chmod u+x,g+r m/f; stat -c '%a' m/f
+chmod go-rwx m/f; stat -c '%a' m/f
+chmod a=r m/f; stat -c '%a' m/f
+chmod +w m/f; stat -c '%a' m/f
+chmod a+w m/f; stat -c '%a' m/f
+chmod -w m/f; stat -c '%a' m/f
+chmod =rw m/f; stat -c '%a' m/f
+chmod g=u m/f; stat -c '%a' m/f
+chmod o=g,u-w m/f; stat -c '%a' m/f
+chmod 7 m/f; stat -c '%a' m/f
+chmod 0755 m/f; stat -c '%a' m/f
+chmod +X m; chmod 644 m/f; chmod -R a+X m; stat -c '%a' m m/f
+chmod -v 600 m/f
+chmod -c 600 m/f; chmod -c 640 m/f
+chmod -R -v go-rwx m | sort
+chmod 999 m/f 2>/dev/null; echo $?
+chmod u+z m/f 2>/dev/null; echo $?
+chmod 644 nothere 2>/dev/null; echo $?
+stat -c '%n %s %F' f.txt sub empty.txt
+stat -c '%a %A %U %G %u %g %h' f.txt sub
+stat -c '%b %B %o' f.txt long.txt empty.txt
+stat --printf '%n\t%s\n' f.txt pat.txt
+stat -c '%10s|%-10s|%05s' f.txt
+stat nothere 2>/dev/null; echo $?
+basename /a/b/c.txt; basename /a/b/c.txt .txt; basename -s .txt /x/y.txt z.txt; basename -a /a/b /c/d; basename /; basename a/b/
+dirname /a/b/c.txt a b/ /x /; realpath sub/../f.txt | sed 's|.*/home/kali|H|'
+find . -name '*.txt' | sort | head -4
+find sub -type f | sort
+find . -type d | sort
+find . -maxdepth 1 -type f -name 'f*'
+find . -mindepth 2 | sort
+find . -name '*.log' -o -name 'pat*' | sort
+find . \( -name '*.log' -o -name 'pat*' \) -type f | sort
+find . ! -name '*.txt' -type f | sort
+find . -not -type d -name '*e*' | sort | head -3
+find . -size +100c -type f | sort
+find . -size -10c -type f | sort
+find . -size 0 -o -empty | sort
+find . -size 1 -type f | sort | head -3
+find . -size +0k -type f | wc -l
+find . -iname 'F.TXT'
+find . -path './sub/*' | sort
+find . -regex '.*/[a-c][^/]*\.txt' | sort
+find sub -name deep.txt -exec cat {} \;
+find sub -type f -exec wc -l {} + | sort
+find sub -type f -exec echo got {} \; | sort
+find . -name 'pat*' -print -quit
+find . -maxdepth 1 -name 's*' -prune -o -type f -name 'd*' -print | sort
+find sub -depth | head -2 | wc -l
+find sub -printf '%f %s %y %d\n' | sort
+find sub -type f -printf '%p|%h|%P\n' | sort
+find . -perm 644 -name 'pat*'
+find m -perm -600 | sort
+find m -perm /111 | sort
+find m -executable | sort; find m -type f -readable | sort
+find . -newer pat.txt -name nothing
+find . -mmin -100000 -name pat.txt; find . -mtime +1 -name pat.txt; find . -mtime 0 -name pat.txt
+find . -name 'bin*' -print0 | xxd -p 2>/dev/null | head -1; find . -name 'bin*' -print0 | wc -c
+find nothere 2>/dev/null; echo $?
+find . -bogus 2>/dev/null; echo $?
+find . -name 2>/dev/null; echo $?
+find sub -type f -name '*.log' -delete; ls sub
+mkdir -p dd/x/y; touch dd/x/y/z dd/x/q; find dd -delete; ls dd 2>/dev/null; echo $?
+find . -maxdepth 1 -type f -newer f.txt | wc -l
+du -a m | sort -k2
+du -s m; du -sh m; du -sb m; du -sk m; du -sm m
+du -c m f.txt | tail -1
+du -d 0 m; du --max-depth=0 m
+du -ab sub | sort -k2
+du f.txt long.txt
+du -h long.txt empty.txt
+du nothere 2>/dev/null; echo $?
+seq 3 | xargs echo; seq 3 | xargs -n 1 echo x
+echo 'a b' | xargs -I {} echo '[{}]'
+id -u; id -g; id -G; id -un; id -gn; id -Gn | wc -w
+date -u -d @0; date -u -d @0 +%s; date -u -d '2024-02-29 12:00' +%A; date -u -d @0 -I; date -u -d @0 -Iseconds; date -u -d @0 -R; date -u -d @86400 '+%Y-%m-%d %H:%M:%S %j %u %a %b'
+date -u -d '2024-01-01 + 0 days' +%F 2>/dev/null | wc -l; date -u -d @0 --iso-8601=minutes; date -u -d @0 --rfc-3339=seconds
+date -u -r f.txt +%Y | wc -c; date -d bogus 2>/dev/null; echo $?
+env -i A=1 env; env X=5 printenv X; env -u HOME printenv HOME; echo $?
+sleep 0.01; sleep 0 0; echo $?
+uname -s | wc -w; uname -n | wc -w

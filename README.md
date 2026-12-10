@@ -21,7 +21,7 @@ for k in 1 2 3; do rot13 $k -s abc; echo; done
 
 - 650 commands. Type `commands` to list the 144 that are not CyberChef operations, and `ops` for the 506 that are.
 - Every operation of CyberChef 11.7.0 is a command. From Base64 is `from-base64`, XOR Brute Force is `xor-brute-force`. The options have the names CyberChef shows: `rot13 --amount 5`, `xor --key utf8:secret`.
-- `ops WORD` finds an operation, `man NAME` shows its help, and the Operations panel beside the terminal lists them all.
+- The Commands panel beside the terminal lists all 650 commands, with a search box and a filter by kind. A click types the command, and Help prints its help. In the terminal, `ops WORD` finds an operation, `apropos WORD` finds any command, and `man NAME` shows the help.
 - Everyday commands: `ls cd cat echo grep sort uniq cut tr sed awk head tail wc xxd strings base64 find file diff cmp dd less md5sum sha256sum shasum gunzip unzip tar 7z` and more.
 - Tools for capture the flag work: `xortool` guesses a repeating XOR key, `pngcheck` checks PNG chunks and finds a changed picture size, `factor` splits numbers into primes, `binwalk` and `exiftool` look inside files, `zbarimg` reads QR codes, `tesseract` reads the text in a picture, `hashid` names a hash, `ndisasm` turns x86 machine code into assembly, `readelf` shows the parts of a Linux program file.
 - A shell with pipes, redirection, variables, `$(command)`, arithmetic on numbers of any size, loops, `if`, functions, history and Tab completion.
@@ -102,7 +102,7 @@ node tools/test/browser.test.mjs https://cuny-devharsh.github.io/ctf-terminal/
 On December 10, 2026, on the published site, in headless Chrome 153 on Linux:
 
 - The terminal was ready about two seconds after the page opened.
-- `browser.test.mjs` passed all 153 checks.
+- `browser.test.mjs` passed all 164 checks. Among them: the Commands panel lists each of the 650 commands once, with a description and a Help button.
 - Every operation ran once as a command with its starting options, on up to 12 sample inputs: plain text, hex, Base64, a number, JSON, a web address, an IP range, a date, a PNG image, and gzip, zip and tar files. Of the 504 operations run, at least 384 gave a result. The others need a key, a crib or a special input, and each said so. None hung, and none failed because the site lacked a file. The two operations that contact a web address, HTTP request and DNS over HTTPS, were not run.
 - The operations that load files while they run were checked on their own: Optical Character Recognition read the words in a picture, Add Text To Image drew on one, and Generate RSA Key Pair made a key.
 - `gui-defaults.test.mjs` compared 1,294 starting option values of the 506 operations with the CyberChef page. 1,292 are the same. The other two are faults of the CyberChef 11.7.0 page itself, which shows `undefined` in Rison Decode and `[object Object]` in Automated Validation Test Op. The terminal uses the values that were meant.

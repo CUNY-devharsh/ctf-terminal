@@ -15,6 +15,9 @@ const paint = (c, color, text) => (c.tty ? color + text + OFF : text);
 const clip = (text, width) => ([...text].length > width ? [...text].slice(0, Math.max(width - 3, 1)).join("") + "..." : text);
 const printable = (text) => text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ".").replace(/[\n\t]/g, " ");
 
+/** The kinds of command that are not CyberChef operations, with the title of each kind. */
+export const GROUPS = [["shell", "The shell"], ["files", "Files"], ["text", "Text"], ["bytes", "Bytes"], ["wrappers", "Familiar tools"], ["chef-tools", "Help and recipes"], ["page", "This page"], ["system", "System"]];
+
 export const HELP = `This terminal runs in your browser. Your files and commands stay on this computer.
 
 It has two kinds of commands.
@@ -28,6 +31,7 @@ It has two kinds of commands.
    XOR Brute Force is xor-brute-force, AES Decrypt is aes-decrypt.
 
 Find an operation      ops base64          ops -c hashing        ops -a
+Find any command       apropos WORD, or the Commands panel beside the terminal
 Read its help          man from-base64     from-base64 --help
 Run it on text         from-base64 -s 'aGVsbG8='
 Run it on a file       from-base64 < secret.txt      from-base64 -i secret.txt
@@ -371,7 +375,6 @@ export function registerChef(sh, registry, engine, host) {
         return 0;
     }, { summary: "find CyberChef operations: ops base64, ops -c hashing", group: "chef-tools" });
 
-    const GROUPS = [["shell", "The shell"], ["files", "Files"], ["text", "Text"], ["bytes", "Bytes"], ["wrappers", "Familiar tools that run a CyberChef operation"], ["chef-tools", "CyberChef"], ["page", "This page"], ["system", "System"]];
     sh.register("commands", (c) => {
         for (const [group, title] of GROUPS) {
             const list = [...sh.commands.values()].filter((cmd) => cmd.group === group).sort((x, y) => (x.name < y.name ? -1 : 1));

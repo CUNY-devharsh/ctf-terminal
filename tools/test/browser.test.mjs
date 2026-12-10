@@ -325,10 +325,38 @@ await type("printf '\\x00\\x01\\x02binary' \n");
 check("binary output is shown as a dump", await waitScreen(/binary data, 9 bytes/), /binary data, 9 bytes[\s\S]*00 01 02 62 69/);
 await type("clear\n");
 
-/* the operations panel */
+/* the Commands panel: all 650 commands, each one once */
 await page.click("#tab-ops");
+check("the panel lists all 650 commands", await page.textContent("#op-count"), "650 of 650 commands");
+{
+    const listed = await page.evaluate(() => {
+        const shown = [...document.querySelectorAll("#op-list .op-use")].map((el) => el.dataset.cmd);
+        const all = [...window.ctf.sh.commands.keys()];
+        return { shown: shown.length, unique: new Set(shown).size, missing: all.filter((name) => !shown.includes(name)), extra: shown.filter((name) => !all.includes(name)), helps: document.querySelectorAll("#op-list .op-help").length, noText: [...document.querySelectorAll("#op-list .op-sum")].filter((el) => el.textContent.trim() === "").length, first: shown.slice(0, 3), last: shown.slice(-4) };
+    });
+    check("each command is listed once, with help and a description", [listed.shown, listed.unique, listed.missing, listed.extra, listed.helps, listed.noText], [650, 650, [], [], 650, 0]);
+    check("the list is in the order of the alphabet, signs last", [listed.first, listed.last], [["7z", "a1z26-cipher-decode", "a1z26-cipher-encode"], [".", ":", "[", "[["]]);
+    check("the kinds to choose from", await page.evaluate(() => [...document.querySelectorAll("#op-category option")].map((el) => el.textContent).filter((text) => /^All |^The shell$|^Familiar tools$|^Hashing$/.test(text))), ["All 650 commands", "All 506 operations", "Hashing", "All 144 other commands", "The shell", "Familiar tools"]);
+}
+await page.selectOption("#op-category", "kind:operation");
+check("only the operations", await page.textContent("#op-count"), "506 of 650 commands");
+await page.selectOption("#op-category", "kind:command");
+check("only the other commands", await page.textContent("#op-count"), "144 of 650 commands");
+await page.selectOption("#op-category", "group:shell");
+check("only the shell", await page.textContent("#op-count"), "33 of 650 commands");
+await page.selectOption("#op-category", "");
+await page.fill("#op-search", "grep");
+check("the search finds everyday commands", await page.evaluate(() => [...document.querySelectorAll("#op-list .op-use")].slice(0, 2).map((el) => el.dataset.cmd)), ["grep", "zgrep"]);
+await page.fill("#op-search", "no-such-thing-here");
+check("the search says when nothing fits", await page.textContent("#op-count"), "0 of 650 commands. Try another word.");
+await page.fill("#op-search", "xortool");
+await page.click("#op-list .op-use");
+await type("-h\n");
+check("a click types an everyday command", await waitScreen(/xortool -h\n/), /\$ xortool -h\n/);
+await page.click("#op-list .op-help");
+check("Help works for an everyday command", await waitScreen(/man xortool\n/), /man xortool\n[\s\S]*guess the length and the bytes of a repeating XOR key/);
 await page.fill("#op-search", "rot13");
-check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 506 operations$/);
+check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 650 commands$/);
 await page.click("#op-list .op-use");
 await type("-s Uryyb\n");
 check("a click types the command", await waitScreen(/rot13 -s Uryyb\nHello/), /rot13 -s Uryyb\nHello/);
@@ -336,7 +364,7 @@ await page.click("#op-list .op-help");
 check("Help prints the manual", await waitScreen(/CyberChef operation, in /), /ROT13\n\s+CyberChef operation/);
 await page.selectOption("#op-category", "Hashing");
 await page.fill("#op-search", "");
-check("a category narrows the list", await page.textContent("#op-count"), /^\d\d of 506 operations$/);
+check("a category narrows the list", await page.textContent("#op-count"), /^\d\d of 650 commands$/);
 await shot("2-panel");
 
 /* editor, viewer, CyberChef link */

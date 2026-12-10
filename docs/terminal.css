@@ -63,7 +63,9 @@
 .op-use { flex: 1; min-width: 0; text-align: left; font: inherit; color: var(--ink); background: transparent; border: 0; padding: 0.5rem 0.4rem 0.5rem 0.8rem; cursor: pointer; display: grid; gap: 0.1rem; }
 .op-use:hover, .op-help:hover { background: #f3f5fa; }
 .op-name { font-weight: 600; }
+.op-name.op-plain { font-family: var(--mono); }
 .op-use code { font-size: 0.84rem; color: var(--action-dark); background: transparent; padding: 0; }
+.op-kind { font-size: 0.84rem; color: var(--ink-soft); }
 .op-sum { font-size: 0.84rem; color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .op-help { flex: none; font: inherit; font-size: 0.84rem; font-weight: 600; color: var(--action); background: transparent; border: 0; border-left: 1px solid #e3e8f2; padding: 0 0.7rem; cursor: pointer; }
 

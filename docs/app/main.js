@@ -4,7 +4,7 @@ import { VFS } from "./vfs.js";
 import { Shell, Stream, Sink, Incomplete, UsageError, quote } from "./shell.js";
 import { parse, wordAt } from "./shell-parse.js";
 import { registerCore } from "./cmds-core.js";
-import { registerChef } from "./cmds-chef.js";
+import { registerChef, GROUPS } from "./cmds-chef.js";
 import { registerExtra } from "./cmds-extra.js";
 import { buildRegistry, recipeToChef, recipeToCommand } from "./chef-ops.js";
 import { ChefEngine } from "./chef-engine.js";
@@ -384,30 +384,51 @@ function makePanel({ registry, term, fs, sh, host, build }) {
         $("btn-ops").setAttribute("aria-expanded", closed ? "false" : "true");
     };
 
-    /* operations */
+    /* Every command of the terminal: the CyberChef operations and all the others. */
     const list = $("op-list"), search = $("op-search"), category = $("op-category"), count = $("op-count");
-    for (const name of registry.categories) { const option = document.createElement("option"); option.value = name; option.textContent = name; category.appendChild(option); }
+    const titles = new Map(GROUPS);
+    const entries = [];
+    for (const op of registry.list) entries.push({ title: op.name, command: op.command || op.slug, summary: op.summary, more: op.description.toLowerCase(), operation: true, tags: op.categories.map((name) => "cat:" + name) });
+    for (const cmd of sh.commands.values()) {
+        const summary = cmd.summary ? cmd.summary[0].toUpperCase() + cmd.summary.slice(1) : "";
+        if (cmd.group !== "chef") entries.push({ title: cmd.name, command: cmd.name, summary, more: "", operation: false, kind: titles.get(cmd.group) || "Other", tags: ["group:" + cmd.group] });
+    }
+    /* In the order of the alphabet. The few names that are signs, such as [ and :, come last. */
+    const key = (entry) => (/^[a-z0-9]/i.test(entry.title) ? "0" : "1") + entry.title.toLowerCase();
+    entries.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    const operations = entries.filter((entry) => entry.operation).length;
+    const option = (parent, value, text) => { const el = document.createElement("option"); el.value = value; el.textContent = text; parent.appendChild(el); };
+    const section = (label) => { const el = document.createElement("optgroup"); el.label = label; category.appendChild(el); return el; };
+    category.textContent = "";
+    option(category, "", `All ${entries.length} commands`);
+    const chefSection = section("CyberChef operations");
+    option(chefSection, "kind:operation", `All ${operations} operations`);
+    for (const name of registry.categories) option(chefSection, "cat:" + name, name);
+    const otherSection = section("Other commands");
+    option(otherSection, "kind:command", `All ${entries.length - operations} other commands`);
+    for (const [group, title] of GROUPS) if (entries.some((entry) => entry.tags.includes("group:" + group))) option(otherSection, "group:" + group, title);
     const render = () => {
         const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-        const cat = category.value;
-        const hits = registry.list.filter((op) => (!cat || op.categories.includes(cat)) && words.every((word) => op.name.toLowerCase().includes(word) || op.slug.includes(word) || op.description.toLowerCase().includes(word)));
-        hits.sort((a, b) => {
-            const rank = (op) => (words.length && words.every((word) => op.name.toLowerCase().includes(word) || op.slug.includes(word)) ? 0 : 1);
-            return rank(a) - rank(b) || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1);
-        });
-        count.textContent = `${hits.length} of ${registry.list.length} operations`;
+        const pick = category.value;
+        const chosen = (entry) => pick === "" || (pick === "kind:operation" ? entry.operation : pick === "kind:command" ? !entry.operation : entry.tags.includes(pick));
+        const named = (entry, word) => entry.title.toLowerCase().includes(word) || entry.command.includes(word);
+        const hits = entries.filter((entry) => chosen(entry) && words.every((word) => named(entry, word) || entry.summary.toLowerCase().includes(word) || entry.more.includes(word)));
+        /* A match in the name comes before a match in the description. */
+        if (words.length) { const rank = (entry) => (words.every((word) => named(entry, word)) ? 0 : 1); hits.sort((a, b) => rank(a) - rank(b)); }
+        count.textContent = `${hits.length} of ${entries.length} commands` + (hits.length ? "" : ". Try another word.");
         list.textContent = "";
         const frag = document.createDocumentFragment();
-        for (const op of hits) {
+        for (const entry of hits) {
             const li = document.createElement("li");
             const use = document.createElement("button");
-            use.type = "button"; use.className = "op-use"; use.dataset.cmd = op.command || op.slug;
-            const name = document.createElement("span"); name.className = "op-name"; name.textContent = op.name;
-            const cmd = document.createElement("code"); cmd.textContent = use.dataset.cmd;
-            const sum = document.createElement("span"); sum.className = "op-sum"; sum.textContent = op.summary;
-            use.append(name, cmd, sum);
+            use.type = "button"; use.className = "op-use"; use.dataset.cmd = entry.command;
+            const name = document.createElement("span"); name.className = entry.operation ? "op-name" : "op-name op-plain"; name.textContent = entry.title;
+            const second = document.createElement(entry.operation ? "code" : "span");
+            if (entry.operation) second.textContent = entry.command; else { second.className = "op-kind"; second.textContent = entry.kind; }
+            const sum = document.createElement("span"); sum.className = "op-sum"; sum.textContent = entry.summary;
+            use.append(name, second, sum);
             const help = document.createElement("button");
-            help.type = "button"; help.className = "op-help"; help.dataset.man = op.command || op.slug; help.textContent = "Help"; help.setAttribute("aria-label", `Help for ${op.name}`);
+            help.type = "button"; help.className = "op-help"; help.dataset.man = entry.command; help.textContent = "Help"; help.setAttribute("aria-label", `Help for ${entry.title}`);
             li.append(use, help);
             frag.appendChild(li);
         }

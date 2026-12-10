@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CTF Terminal: 650 commands, every CyberChef operation among them, in your browser</title>
-<meta name="description" content="A terminal in your browser with the everyday Linux commands and every CyberChef operation as a command, for capture the flag games and labs. No account, no install, nothing sent to a server.">
+<meta name="description" content="A terminal in your browser with 650 commands: every CyberChef operation, the everyday Linux commands, and tools for capture the flag games and labs. No account and nothing to install. Your files stay in your browser.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="xterm/xterm.css">
@@ -27,7 +27,7 @@
 <main class="wrap wide vm-main" id="main">
   <div class="vm-head">
     <h1>CTF Terminal</h1>
-    <p class="vm-lede">A terminal like the one on Kali Linux, with every CyberChef operation as a command. It runs in this page and starts at once. Your files and commands stay on this computer.</p>
+    <p class="vm-lede">A terminal like the one on Kali Linux, with 650 commands, every CyberChef operation among them. It runs in this page and starts at once. Your files and commands stay on this computer.</p>
   </div>
 
   <div class="vm-bar">
@@ -35,7 +35,7 @@
     <div class="vm-controls" id="controls">
       <button type="button" id="btn-send" disabled>Send a file</button>
       <button type="button" id="btn-get" disabled>Get a file</button>
-      <button type="button" id="btn-ops" class="quiet" aria-expanded="true" aria-controls="panel" disabled>Operations</button>
+      <button type="button" id="btn-ops" class="quiet" aria-expanded="true" aria-controls="panel" disabled>Commands</button>
       <a id="btn-chef" class="button quiet" href="cyberchef/" target="_blank" rel="noopener">CyberChef page</a>
       <button type="button" id="btn-help" class="quiet" disabled>Help</button>
       <button type="button" id="btn-reset" class="quiet" disabled>Erase my files</button>
@@ -50,17 +50,17 @@
 
     <aside class="panel" id="panel" aria-label="Tools beside the terminal">
       <div class="tabs" id="tabs" role="tablist" aria-label="Tools">
-        <button type="button" role="tab" id="tab-ops" aria-controls="pane-ops" aria-selected="true">Operations</button>
+        <button type="button" role="tab" id="tab-ops" aria-controls="pane-ops" aria-selected="true">Commands</button>
         <button type="button" role="tab" id="tab-view" aria-controls="pane-view" aria-selected="false" tabindex="-1">Viewer</button>
         <button type="button" role="tab" id="tab-edit" aria-controls="pane-edit" aria-selected="false" tabindex="-1">Editor</button>
       </div>
 
       <section class="pane" id="pane-ops" role="tabpanel" aria-labelledby="tab-ops">
         <div class="pane-tools">
-          <label for="op-search">Find an operation</label>
-          <input type="search" id="op-search" placeholder="base64, xor, aes decrypt" autocomplete="off" spellcheck="false">
+          <label for="op-search">Find a command</label>
+          <input type="search" id="op-search" placeholder="base64, xor, grep, png" autocomplete="off" spellcheck="false">
           <label for="op-category">Category</label>
-          <select id="op-category"><option value="">All categories</option></select>
+          <select id="op-category"><option value="">All commands</option></select>
           <p class="pane-hint" id="op-count" aria-live="polite"></p>
           <p class="pane-hint" id="last-recipe-row" hidden>Last recipe: <code id="last-recipe"></code></p>
         </div>
@@ -93,7 +93,7 @@
     <dl class="vm-facts">
       <div><dt>What it is</dt><dd>A shell written in JavaScript, with a file system kept in this browser. It is not a Linux machine. It starts at once and it is fast.</dd></div>
       <div><dt>CyberChef</dt><dd>Every operation of <a href="https://github.com/gchq/CyberChef" target="_blank" rel="noopener">CyberChef</a> <span id="fact-version"></span> is a command. <code>From Base64</code> is <code>from-base64</code>. The options have the names CyberChef shows. CyberChef itself does the work, unchanged, in the background.</dd></div>
-      <div><dt>650 commands</dt><dd>506 are the CyberChef operations. The other 144 are everyday commands such as <code>ls</code>, <code>cat</code>, <code>grep</code>, <code>sed</code>, <code>awk</code>, <code>xxd</code>, <code>diff</code> and <code>dd</code>, and tools for capture the flag work such as <code>xortool</code>, <code>pngcheck</code>, <code>factor</code>, <code>binwalk</code> and <code>zbarimg</code>. The shell has pipes, redirection, variables, loops and functions. Type <code>commands</code>.</dd></div>
+      <div><dt>650 commands</dt><dd>506 are the CyberChef operations. The other 144 are everyday commands such as <code>ls</code>, <code>cat</code>, <code>grep</code>, <code>sed</code>, <code>awk</code>, <code>xxd</code>, <code>diff</code> and <code>dd</code>, and tools for capture the flag work such as <code>xortool</code>, <code>pngcheck</code>, <code>factor</code>, <code>binwalk</code> and <code>zbarimg</code>. The shell has pipes, redirection, variables, loops and functions. The Commands panel beside the terminal lists and searches all 650.</dd></div>
       <div><dt>What it cannot do</dt><dd>Run Linux programs. There is no <code>nmap</code>, <code>gdb</code>, <code>python</code> or network. For those, use a Kali machine from <a href="/cyber-labs/">Cyber Labs</a>.</dd></div>
       <div><dt>Your files</dt><dd>Files stay in this browser on this computer, and are here again on your next visit. A private window forgets them. Send a file brings one in and Get a file saves one to your downloads. You can also drop a file on the terminal.</dd></div>
       <div><dt>Privacy</dt><dd>The page loads its own files and nothing else. Your files and your commands stay on this computer. Four commands contact a web address when you run them, because that is their job: <code>curl</code>, <code>wget</code>, <code>http-request</code> and <code>dns-over-https</code>.</dd></div>

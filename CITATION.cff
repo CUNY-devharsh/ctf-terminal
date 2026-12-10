@@ -1,0 +1,43 @@
+# How to cite this repository. GitHub reads this file for its Cite this repository button.
+cff-version: 1.2.0
+message: "If you use this work, please cite it with the details in this file."
+type: software
+title: "CTF Terminal: every CyberChef operation as a command in a browser terminal"
+abstract: >-
+  A terminal that runs in a browser tab, for capture the flag games and
+  cybersecurity labs. It has a shell with the everyday Linux commands, and
+  every operation of CyberChef as a command with pipes, options and help.
+  CyberChef runs unchanged in the background. Files stay in the browser.
+authors:
+  - family-names: Trivedi
+    given-names: Devharsh
+    affiliation: "LaGuardia Community College (CUNY)"
+    orcid: "https://orcid.org/0000-0001-6374-7249"
+repository-code: "https://github.com/CUNY-devharsh/ctf-terminal"
+url: "https://cuny-devharsh.github.io/ctf-terminal/"
+license: GPL-2.0-or-later
+date-released: "2026-12-10"
+keywords:
+  - cybersecurity education
+  - capture the flag
+  - CyberChef
+  - terminal
+  - web browser
+# Work this project builds on.
+references:
+  - type: software
+    title: CyberChef
+    authors:
+      - name: GCHQ
+    license: Apache-2.0
+    version: "11.7.0"
+    url: "https://gchq.github.io/CyberChef/"
+    repository-code: "https://github.com/gchq/CyberChef"
+    notes: "The site serves the official web build of this version, unchanged. Crown copyright 2016."
+  - type: software
+    title: "xterm.js"
+    authors:
+      - name: "The xterm.js authors"
+    license: MIT
+    version: "6.0.0"
+    repository-code: "https://github.com/xtermjs/xterm.js"

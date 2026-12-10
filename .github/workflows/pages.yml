@@ -1,0 +1,69 @@
+# Tests and builds the CTF Terminal site, and publishes it as this repository's
+# GitHub Pages site.
+#
+#   docs/    the page and the terminal, in plain JavaScript modules
+#   tools/   the build script, the list of outside files, and the tests
+#
+# The build adds two outside programs to the page: xterm.js from npm, and the
+# official web build of CyberChef from its release page, checked against the
+# SHA-256 in tools/versions.env.
+#
+# One-time setup in this repository: Settings, Pages, Build and deployment,
+# Source: GitHub Actions.
+#
+# When it runs:
+#   - on a push that changes docs/, tools/ or this file
+#   - when you press Run workflow on the Actions page
+#
+# A run takes about four minutes. The site is published only when every test
+# passes.
+name: Publish CTF Terminal
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "tools/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test the shell and the everyday commands
+        run: node tools/test/shell.test.mjs
+      - name: Build the site
+        run: bash tools/build-site.sh "$GITHUB_WORKSPACE/site"
+      - name: Test the list of operations
+        run: node tools/test/chef-ops.test.mjs site/cyberchef/OperationConfig.json site/cyberchef/Categories.json
+      - name: Test the site in Chrome
+        run: node tools/test/browser.test.mjs "$GITHUB_WORKSPACE/site"
+      - name: Compare the options of every operation with the CyberChef page
+        run: node tools/test/gui-defaults.test.mjs "$GITHUB_WORKSPACE/site"
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

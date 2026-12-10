@@ -1,0 +1,95 @@
+/* The terminal page. Colors and type come from styles.css. */
+.vm-page { min-height: 100vh; }
+.wrap.wide { width: min(96rem, 100% - 2.5rem); }
+.brand-link { display: inline-flex; align-items: center; gap: 0.6rem; color: inherit; text-decoration: none; }
+.vm-main { padding-block: 1.4rem 4rem; }
+.vm-head h1 { font-size: clamp(1.9rem, 3.4vw, 2.7rem); }
+.vm-lede { margin: 0.5rem 0 1rem; color: var(--ink-soft); max-width: 52rem; }
+
+.vm-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1.2rem; margin-bottom: 0.7rem; }
+.vm-status { display: flex; align-items: center; gap: 0.6rem; margin: 0; font-weight: 600; }
+.vm-dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: #c98a00; flex: none; }
+.vm-dot.running { background: #1d8a4a; }
+.vm-dot.failed { background: #b3261e; }
+
+.vm-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.vm-controls button, .vm-controls a.button, dialog button, .pane-row button {
+  font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; line-height: 1.3;
+  color: #fff; background: var(--action); border: 2px solid var(--action);
+  padding: 0.42rem 0.85rem; border-radius: 8px;
+}
+.vm-controls button:hover:not(:disabled), .vm-controls a.button:hover, dialog button:hover, .pane-row button:hover { background: var(--action-dark); border-color: var(--action-dark); color: #fff; }
+.vm-controls .quiet, .vm-controls a.button.quiet, dialog button.quiet, .pane-row button.quiet { background: transparent; color: var(--ink); border-color: var(--line); }
+.vm-controls .quiet:hover:not(:disabled), .vm-controls a.button.quiet:hover, dialog button.quiet:hover, .pane-row button.quiet:hover { background: #e4e9f3; border-color: var(--ink-soft); color: var(--ink); }
+.vm-controls button:disabled { opacity: 0.45; cursor: default; }
+.vm-controls button[aria-expanded="true"] { background: #e4e9f3; border-color: var(--ink-soft); }
+
+/* The terminal fills what is left of the window, so the prompt is in view without scrolling. */
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 23rem; gap: 0.9rem; height: clamp(22rem, calc(100vh - 18.5rem), 56rem); }
+.work.panel-closed { grid-template-columns: minmax(0, 1fr); }
+.work.panel-closed .panel { display: none; }
+
+.vm-screen {
+  background: #23252e;
+  border-radius: 10px;
+  padding: 0.7rem 0.3rem 0.6rem 0.8rem;
+  min-height: 0; min-width: 0;
+  box-shadow: 0 1px 0 #00000022, 0 18px 40px -22px #12203f88;
+}
+#terminal { height: 100%; width: 100%; }
+#terminal .xterm { height: 100%; }
+#terminal .xterm-viewport { background: transparent !important; }
+
+.panel { display: flex; flex-direction: column; min-height: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.tabs { display: flex; border-bottom: 1px solid var(--line); background: var(--paper); flex: none; }
+.tabs button { flex: 1; font: inherit; font-weight: 600; color: var(--ink-soft); background: transparent; border: 0; border-bottom: 3px solid transparent; padding: 0.55rem 0.4rem 0.45rem; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--action); background: #fff; }
+.tabs button:hover { color: var(--ink); }
+.pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane[hidden] { display: none; }
+.pane-tools { padding: 0.7rem 0.8rem 0.5rem; border-bottom: 1px solid var(--line); flex: none; }
+.pane-tools label { display: block; font-size: 0.86rem; font-weight: 600; color: var(--ink-soft); margin: 0 0 0.2rem; }
+.pane-tools input, .pane-tools select { font: inherit; width: 100%; padding: 0.4rem 0.5rem; border: 1px solid var(--ink-soft); border-radius: 6px; background: #fff; color: var(--ink); margin-bottom: 0.5rem; }
+.pane-hint { margin: 0; font-size: 0.86rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+.pane-title { margin: 0; padding: 0.6rem 0.8rem; font-weight: 600; border-bottom: 1px solid var(--line); flex: none; overflow-wrap: anywhere; }
+#view-empty { padding: 0.8rem; }
+#view-frame { flex: 1; width: 100%; border: 0; background: #fff; }
+#edit-area { flex: 1; min-height: 0; width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 0.7rem 0.8rem; font-family: var(--mono); font-size: 0.92rem; line-height: 1.45; resize: none; color: var(--ink); background: #fff; }
+#edit-area:disabled { background: var(--paper); }
+.pane-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.8rem; flex: none; flex-wrap: wrap; }
+
+.op-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+.op-list li { display: flex; align-items: stretch; border-bottom: 1px solid #e3e8f2; }
+.op-use { flex: 1; min-width: 0; text-align: left; font: inherit; color: var(--ink); background: transparent; border: 0; padding: 0.5rem 0.4rem 0.5rem 0.8rem; cursor: pointer; display: grid; gap: 0.1rem; }
+.op-use:hover, .op-help:hover { background: #f3f5fa; }
+.op-name { font-weight: 600; }
+.op-use code { font-size: 0.84rem; color: var(--action-dark); background: transparent; padding: 0; }
+.op-sum { font-size: 0.84rem; color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.op-help { flex: none; font: inherit; font-size: 0.84rem; font-weight: 600; color: var(--action); background: transparent; border: 0; border-left: 1px solid #e3e8f2; padding: 0 0.7rem; cursor: pointer; }
+
+.vm-note { min-height: 1.5rem; margin: 0.6rem 0 0; color: var(--ink-soft); }
+.vm-note.bad { color: #8c1d18; font-weight: 600; }
+.vm-small { font-size: 0.92rem; color: var(--ink-soft); max-width: 56rem; margin: 0.2rem 0 0; }
+.vm-about { margin-top: 2.4rem; border-top: 1px solid var(--line); padding-top: 1.8rem; }
+.vm-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1.1rem 2.2rem; margin: 1.1rem 0 1.4rem; }
+.vm-facts dt { font-family: var(--serif); font-weight: 600; font-size: 1.1rem; }
+.vm-facts dd { margin: 0.15rem 0 0; color: var(--ink-soft); }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+dialog { border: 1px solid var(--line); border-radius: 12px; padding: 1.3rem 1.4rem; max-width: min(30rem, 92vw); color: var(--ink); }
+dialog::backdrop { background: #12203f66; }
+dialog p, dialog label { display: block; margin: 0 0 0.9rem; }
+dialog input[type="text"] { font: inherit; font-family: var(--mono); width: 100%; padding: 0.5rem 0.6rem; border: 1px solid var(--ink-soft); border-radius: 6px; margin-bottom: 0.4rem; }
+.vm-dialog-row { display: flex; justify-content: flex-end; gap: 0.6rem; }
+
+@media (max-width: 40rem) {
+  .top nav { gap: 0 1.1rem; }
+  .top-row { padding-block: 0.4rem; }
+}
+
+@media (max-width: 62rem) {
+  .work { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .vm-screen { height: 62vh; min-height: 18rem; }
+  .panel { height: 26rem; }
+}

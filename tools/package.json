@@ -1,0 +1,15 @@
+{
+  "name": "ctf-terminal-tools",
+  "private": true,
+  "type": "module",
+  "description": "Build-time tools of ctf-terminal. Nothing here is sent to a visitor.",
+  "dependencies": {
+    "acorn": "8.19.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2"
+  },
+  "scripts": {
+    "test": "node test/shell.test.mjs"
+  }
+}

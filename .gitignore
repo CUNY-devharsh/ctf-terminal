@@ -1,0 +1,4 @@
+# Made by tools/build-site.sh and by npm. The workflow builds the site and
+# publishes it with GitHub Pages. These do not belong in the repository.
+/site/
+/tools/node_modules/

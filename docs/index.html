@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CTF Terminal: every CyberChef operation as a command, in your browser</title>
+<meta name="description" content="A terminal in your browser with the everyday Linux commands and every CyberChef operation as a command, for capture the flag games and labs. No account, no install, nothing sent to a server.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="xterm/xterm.css">
+<link rel="stylesheet" href="terminal.css">
+</head>
+<body class="vm-page">
+<a class="skip" href="#main">Skip to the terminal</a>
+
+<header class="top">
+  <div class="wrap wide top-row">
+    <p class="brand"><a class="brand-link" href="./"><span class="brand-mark" aria-hidden="true"></span><span>CTF Terminal</span></a></p>
+    <nav aria-label="Shortcuts">
+      <a href="#about">About this terminal</a>
+      <a href="https://github.com/CUNY-devharsh/ctf-terminal">How it is built</a>
+      <a href="/cyber-labs/">Cyber Labs</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap wide vm-main" id="main">
+  <div class="vm-head">
+    <h1>CTF Terminal</h1>
+    <p class="vm-lede">A terminal like the one on Kali Linux, with every CyberChef operation as a command. It runs in this page and starts at once. Your files and commands stay on this computer.</p>
+  </div>
+
+  <div class="vm-bar">
+    <p class="vm-status" id="status" role="status" aria-live="polite"><span class="vm-dot" id="status-dot"></span><span id="status-text">Getting the terminal ready.</span></p>
+    <div class="vm-controls" id="controls">
+      <button type="button" id="btn-send" disabled>Send a file</button>
+      <button type="button" id="btn-get" disabled>Get a file</button>
+      <button type="button" id="btn-ops" class="quiet" aria-expanded="true" aria-controls="panel" disabled>Operations</button>
+      <a id="btn-chef" class="button quiet" href="cyberchef/" target="_blank" rel="noopener">CyberChef page</a>
+      <button type="button" id="btn-help" class="quiet" disabled>Help</button>
+      <button type="button" id="btn-reset" class="quiet" disabled>Erase my files</button>
+      <input type="file" id="file-input" multiple hidden>
+    </div>
+  </div>
+
+  <div class="work" id="work">
+    <div class="vm-screen" id="screen">
+      <div id="terminal" aria-label="CTF terminal"></div>
+    </div>
+
+    <aside class="panel" id="panel" aria-label="Tools beside the terminal">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Tools">
+        <button type="button" role="tab" id="tab-ops" aria-controls="pane-ops" aria-selected="true">Operations</button>
+        <button type="button" role="tab" id="tab-view" aria-controls="pane-view" aria-selected="false" tabindex="-1">Viewer</button>
+        <button type="button" role="tab" id="tab-edit" aria-controls="pane-edit" aria-selected="false" tabindex="-1">Editor</button>
+      </div>
+
+      <section class="pane" id="pane-ops" role="tabpanel" aria-labelledby="tab-ops">
+        <div class="pane-tools">
+          <label for="op-search">Find an operation</label>
+          <input type="search" id="op-search" placeholder="base64, xor, aes decrypt" autocomplete="off" spellcheck="false">
+          <label for="op-category">Category</label>
+          <select id="op-category"><option value="">All categories</option></select>
+          <p class="pane-hint" id="op-count" aria-live="polite"></p>
+          <p class="pane-hint" id="last-recipe-row" hidden>Last recipe: <code id="last-recipe"></code></p>
+        </div>
+        <ul class="op-list" id="op-list"></ul>
+      </section>
+
+      <section class="pane" id="pane-view" role="tabpanel" aria-labelledby="tab-view" hidden>
+        <p class="pane-title" id="view-title">Viewer</p>
+        <p class="pane-hint" id="view-empty">Results that are tables or images show here, the way CyberChef draws them. Show a file with: <code>view FILE</code></p>
+        <iframe id="view-frame" title="Result" sandbox="" hidden></iframe>
+      </section>
+
+      <section class="pane" id="pane-edit" role="tabpanel" aria-labelledby="tab-edit" hidden>
+        <p class="pane-title" id="edit-name">No file is open. Type: edit FILE</p>
+        <label class="visually-hidden" for="edit-area">Text of the file</label>
+        <textarea id="edit-area" spellcheck="false" disabled></textarea>
+        <div class="pane-row">
+          <button type="button" id="edit-save">Save</button>
+          <button type="button" id="edit-close" class="quiet">Close</button>
+          <span class="pane-hint" id="edit-state" aria-live="polite"></span>
+        </div>
+      </section>
+    </aside>
+  </div>
+  <p class="vm-note" id="note" aria-live="polite"></p>
+  <p class="vm-small" id="saved"></p>
+
+  <section class="vm-about" id="about">
+    <h2>About this terminal</h2>
+    <dl class="vm-facts">
+      <div><dt>What it is</dt><dd>A shell written in JavaScript, with a file system kept in this browser. It is not a Linux machine. It starts at once and it is fast.</dd></div>
+      <div><dt>CyberChef</dt><dd>Every operation of <a href="https://github.com/gchq/CyberChef" target="_blank" rel="noopener">CyberChef</a> <span id="fact-version"></span> is a command. <code>From Base64</code> is <code>from-base64</code>. The options have the names CyberChef shows. CyberChef itself does the work, unchanged, in the background.</dd></div>
+      <div><dt>Everyday commands</dt><dd><code>ls</code>, <code>cat</code>, <code>grep</code>, <code>sort</code>, <code>cut</code>, <code>tr</code>, <code>sed</code>, <code>awk</code>, <code>xxd</code>, <code>strings</code>, <code>base64</code>, <code>find</code>, <code>file</code> and about ninety more, with pipes, redirection, variables, loops and functions. Type <code>commands</code>.</dd></div>
+      <div><dt>What it cannot do</dt><dd>Run Linux programs. There is no <code>nmap</code>, <code>gdb</code>, <code>python</code> or network. For those, use a Kali machine from <a href="/cyber-labs/">Cyber Labs</a>.</dd></div>
+      <div><dt>Your files</dt><dd>Files stay in this browser on this computer, and are here again on your next visit. A private window forgets them. Send a file brings one in and Get a file saves one to your downloads. You can also drop a file on the terminal.</dd></div>
+      <div><dt>Privacy</dt><dd>The page loads its own files and nothing else. Your files and your commands stay on this computer. Four commands contact a web address when you run them, because that is their job: <code>curl</code>, <code>wget</code>, <code>http-request</code> and <code>dns-over-https</code>.</dd></div>
+      <div><dt>Recipes</dt><dd>Type <code>recipe</code> to see your last commands as a CyberChef recipe. The CyberChef page button opens the same recipe and input in CyberChef. Run a recipe saved from CyberChef with <code>chef -r</code>.</dd></div>
+      <div><dt>Keys</dt><dd>Tab completes names. Up and Down recall commands. Ctrl+R searches them. Ctrl+C stops a command. Select text and press Ctrl+C to copy, Ctrl+V to paste. On a Mac, use Cmd.</dd></div>
+    </dl>
+    <p class="vm-small">CyberChef is by GCHQ, under the <a href="cyberchef/LICENSE-CyberChef.txt">Apache License 2.0</a>, Crown Copyright. The terminal on this page is xterm.js, under the <a href="xterm/LICENSE-xterm.txt">MIT license</a>. Kali Linux is a trademark of OffSec. This page is a course resource. It is not an official website of LaGuardia Community College or CUNY, and it is not affiliated with or endorsed by GCHQ or OffSec.</p>
+  </section>
+</main>
+
+<dialog id="get-dialog">
+  <form method="dialog">
+    <label for="get-path">Which file do you want? Give its path in the terminal.</label>
+    <input type="text" id="get-path" autocomplete="off" spellcheck="false" placeholder="samples/hello.b64">
+    <p class="vm-note bad" id="get-error"></p>
+    <div class="vm-dialog-row">
+      <button value="cancel" class="quiet">Cancel</button>
+      <button value="ok">Download</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="reset-dialog">
+  <form method="dialog">
+    <p>Erase every file and the command history of this terminal in this browser? The practice files come back. This cannot be undone.</p>
+    <div class="vm-dialog-row">
+      <button value="cancel" class="quiet">Cancel</button>
+      <button value="ok">Erase my files</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="xterm/xterm.js"></script>
+<script src="xterm/addon-fit.js"></script>
+<script type="module" src="app/main.js"></script>
+</body>
+</html>

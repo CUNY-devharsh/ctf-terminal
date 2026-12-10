@@ -1,0 +1,377 @@
+/* Tests of the built site in a real browser (Chrome, headless).
+   They run every CyberChef operation once as a command, check known answers,
+   and use the page the way a person does.
+
+   Run: node tools/test/browser.test.mjs SITE_FOLDER [--shots FOLDER]
+   Uses the Chrome installed on the computer. Set CHROME_PATH to choose one. */
+
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { serve, launch } from "./serve.mjs";
+
+const site = process.argv[2];
+if (!site) { console.error("usage: node tools/test/browser.test.mjs SITE_FOLDER [--shots FOLDER]"); process.exit(2); }
+const shots = process.argv.includes("--shots") ? process.argv[process.argv.indexOf("--shots") + 1] : null;
+const { base, close } = await serve(site);
+
+/* Operations that contact a web address. They are not run here. */
+const NETWORK = ["DNS over HTTPS", "HTTP request"];
+
+let failed = 0, passed = 0;
+function check(name, got, want) {
+    const ok = want instanceof RegExp ? want.test(String(got)) : JSON.stringify(got) === JSON.stringify(want);
+    if (ok) { passed++; return; }
+    failed++;
+    console.log(`FAIL ${name}\n   got:  ${JSON.stringify(got).slice(0, 600)}\n   want: ${want instanceof RegExp ? want : JSON.stringify(want)}`);
+}
+
+const browser = await launch(chromium);
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await context.newPage();
+const problems = [];
+page.on("pageerror", (e) => problems.push("pageerror: " + String(e).slice(0, 300)));
+let watching = true;      /* CyberChef writes to the console when an operation refuses its input. That is not a fault of the page. */
+page.on("console", (m) => { if (watching && m.type() === "error") problems.push("console: " + m.text().slice(0, 300)); });
+const shot = async (name) => { if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: join(shots, name + ".png") }); } };
+
+const started = Date.now();
+await page.goto(base);
+await page.waitForFunction(() => window.ctf && window.ctf.ready, null, { timeout: 90000 });
+console.log(`ready after ${((Date.now() - started) / 1000).toFixed(1)} s`);
+const run = (source, stdin) => page.evaluate(([s, i]) => window.ctf.run(s, i === null ? undefined : i), [source, stdin === undefined ? null : stdin]);
+const out = async (source, stdin) => (await run(source, stdin)).out;
+
+/* ------------------------------------------------------ known answers */
+const answers = [
+    ["from-base64 -s aGVsbG8=", "hello"],
+    ["echo -n hello | to-base64", "aGVsbG8="],
+    ["echo -n hello | to-hex --delimiter none", "68656c6c6f"],
+    ["echo 68656c6c6f | from-hex", "hello"],
+    ["echo -n hello | md5sum", "5d41402abc4b2a76b9719d911017c592  -\n"],
+    ["echo -n hello | sha1sum", "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d  -\n"],
+    ["echo -n hello | sha256sum", "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  -\n"],
+    ["echo -n hello | md5", "5d41402abc4b2a76b9719d911017c592"],
+    ["rot13 -s Uryyb", "Hello"],
+    ["rot13 3 -s abc", "def"],
+    ["vigenere-decode --key lemon -s LXFOPVEFRNHR", "ATTACKATDAWN"],
+    ["echo LXFOPVEFRNHR | vigenere-decode lemon", "ATTACKATDAWN\n"],
+    ["cd ~; cat samples/layers.txt | from-hex | from-base64", "flag{peel_the_layers}"],
+    ["from-hex < samples/xor.hex | xor --key 2a", "flag{single_byte_xor}"],
+    ["from-hex < samples/xor.hex | xor --key 'utf8:*'", "flag{single_byte_xor}"],
+    ["zcat samples/secret.gz", "flag{gzip_is_not_encryption}\n"],
+    ["gunzip -c samples/secret.gz | tr -d '\\n' | rev", "}noitpyrcne_ton_si_pizg{galf"],
+    ["rot13 < samples/rot.txt", "The flag is flag{caesar_was_here}\n"],
+    ["from-base64 < samples/hello.b64 | grep -o 'flag{.*}'", "flag{base64_is_not_a_secret}\n"],
+    ["jwt-decode < samples/jwt.txt | grep -c jwt_is_only_base64", "1\n"],
+    ["grep -o 'token=[^ ]*' samples/access.log | cut -d = -f 2- | from-base64", "flag{read_the_logs}"],
+    ["cut -d ' ' -f 1 samples/access.log | sort | uniq -c | sort -rn | head -1", "      6 10.0.0.9\n"],
+    ["echo -n secret | aes-encrypt --key utf8:0123456789abcdef --iv utf8:fedcba9876543210 --mode cbc --input raw --output hex | aes-decrypt --key utf8:0123456789abcdef --iv utf8:fedcba9876543210 --mode cbc --input hex --output raw", "secret"],
+    ["echo -n 'attack at dawn' | xor --key utf8:k | xor --key utf8:k", "attack at dawn"],
+    ["echo -n hello | to-binary", "01101000 01100101 01101100 01101100 01101111"],
+    ["echo -n 'hello world' | url-encode --encode-all-special-chars; echo; urldecode -s 'a%20b'", "hello%20world\na b"],
+    ["echo -n hello | reverse", "olleh"],
+    ["printf 'b\\na\\n' | chef sort", "a\nb\n"],
+    ["echo -n 'The quick brown fox' | to-upper-case | chef head -n 1", "THE QUICK BROWN FOX"],
+    ["chef -r \"From_Hex('Auto')From_Base64('A-Za-z0-9+/=',true,false)\" -i samples/layers.txt", "flag{peel_the_layers}"],
+    ["chef -r '[{\"op\":\"ROT13\",\"args\":[true,true,false,13]}]' -s Uryyb", "Hello"],
+    ["cat samples/layers.txt | from-hex | from-base64 > /dev/null; recipe --command", "from-hex | from-base64\n"],
+    ["echo -n hello | to-hex -o h.hex; cat h.hex; rm h.hex", "68 65 6c 6c 6f"],
+    ["echo hi > h.txt; gzip h.txt; ls h.txt*; gunzip h.txt.gz; cat h.txt; rm h.txt", "h.txt.gz\nhi\n"],
+    ["chef zip --filename a.txt < samples/rot.txt > z.zip; unzip -l z.zip | grep -c a.txt; unzip -q -d zout z.zip; cat zout/a.txt; rm -r z.zip zout", "1\nGur synt vf synt{pnrfne_jnf_urer}\n"],
+    ["chef tar --filename a.txt < samples/rot.txt > t.tar; tar -tf t.tar; tar -xf t.tar -C tout; cat tout/a.txt; rm -r t.tar tout", "a.txt\nGur synt vf synt{pnrfne_jnf_urer}\n"],
+    ["file samples/README.txt samples/secret.gz | cut -d : -f 2 | cut -c 2-6", "ASCII\nGzip \n"],
+    ["hashid 5d41402abc4b2a76b9719d911017c592 | grep -c MD5", "1\n"],
+    ["echo -n hello | sha2 --size 256 | chef strings --minimum-length 64 | wc -c", "64\n"],
+    ["for k in 1 2 3; do echo -n abc | rot13 $k; echo; done", "bcd\ncde\ndef\n"],
+    ["x=$(echo -n hello | to-hex --delimiter none); echo ${#x} $x", "10 68656c6c6f\n"],
+    ["echo -n 'héllo wörld' | to-upper-case", "HÉLLO WÖRLD"],
+    ["echo -n '00ff80' | from-hex | xxd -p", "00ff80\n"],
+    ["generate-uuid | wc -c", "36\n"],
+    /* The final newline: text operations ignore it and give it back, byte operations count it. */
+    ["echo hello | to-upper-case", "HELLO\n"],
+    ["echo hello | to-upper-case | md5", "0084467710d2fc9d8a306e14efbe6d0f"],
+    ["echo hello | md5", "b1946ac92492d2347c6235b4d2611184"],
+    ["echo hello | to-base64", "aGVsbG8K"],
+    ["echo hello | to-upper-case --exact | xxd -p", "48454c4c4f0a\n"],
+    ["echo 255 | to-base 16", "ff\n"],
+    ["echo -e 'aGVsbG8=\\nd29ybGQ=' | fork | from-base64", "hello\nworld\n"],
+    ["echo hello | chef -r 'To_Upper_case(\"All\")MD5()'", "0084467710d2fc9d8a306e14efbe6d0f"],
+    ["chef -r 'To_Upper_case(\"All\")MD5()' -s hello", "eb61eead90e3b899c6bcbe27ac581660"],
+    ["cat samples/jwt.txt | jwt-decode | grep -c '\"role\": \"student\"'", "1\n"],
+    ["echo 'The quick brown fox' | chef head -n 1 -d space", "The\n"],
+    ["echo -n abc | to-hex -d none -o h2.hex; cat h2.hex; rm h2.hex", "616263"],
+    ["echo -n 12 | to-base 2; echo; echo $((0xff)) | to-base 16", "1100\nff\n"],
+    ["magic < samples/layers.txt | grep -c peel_the_layers", /^[1-9]/],
+    ["magic < samples/layers.txt | grep -m 1 peel | cut -f 1", "from-hex --delimiter None | from-base64\n"],
+    ["from-base64 --nope 2>&1; echo $?", /unknown option --nope[\s\S]*2\n$/],
+    ["from-base64 --help | head -1", "From Base64\n"],
+    ["man xor | grep -c -- --key", /^[1-9]/],
+    ["ops -c hashing | head -1", /^Hashing: \d+ operations/],
+    ["ops base64 | grep -c from-base64", /^[1-9]/],
+    ["chef nosuchthing 2>&1 | head -1", "chef: no operation is called nosuchthing\n"],
+    ["nmap 2>&1 | head -2 | tail -1", /needs a real Linux machine/],
+    ["type from-base64 gunzip ls", "from-base64 is the CyberChef operation From Base64\ngunzip is a command of this terminal\nls is a command of this terminal\n"],
+];
+for (const [source, want] of answers) check(source, await out(source), want);
+
+/* an operation that refuses its input gives status 1 and says which one */
+watching = false;
+{
+    let r = await run("echo -n hello | from-hex | chef gunzip");
+    check("failing step status", r.status, 1);
+    check("failing step message", r.err, /^gunzip: /);
+    check("failing step prints nothing else", r.out, "");
+    r = await run("echo -n nope | json-beautify; echo st=$?");
+    check("an expected error is an error", [r.out, /^json-beautify: Unable to parse input as JSON/.test(r.err)], ["st=1\n", true]);
+    r = await run("echo -n hello | gunzip; echo st=$?");
+    check("a Unix-style command reports it too", [r.out, /^gunzip: /.test(r.err)], ["st=1\n", true]);
+    r = await run("echo -n hello | from-hex | chef gunzip && echo yes || echo no");
+    check("status works with && and ||", r.out, "no\n");
+}
+
+/* stopping a long operation, then working again */
+{
+    const t0 = Date.now();
+    const stopped = page.evaluate(() => window.ctf.run("bcrypt --rounds 18 -s x"));
+    await page.waitForTimeout(700);
+    await page.evaluate(() => { window.ctf.sh.interrupt(); window.ctf.engine.cancel(); });
+    const r = await stopped;
+    check("stopped operation status", r.status, 130);
+    check("stopped quickly", Date.now() - t0 < 8000, true);
+    check("works after a stop", await out("from-base64 -s aGVsbG8="), "hello");
+}
+
+/* ------------------------------------------- every operation, one time */
+/* Each operation runs as a command with its starting options, on sample inputs
+   in turn until one fits. Nothing may hang or break the terminal. An operation
+   that refuses every sample needs a key or a special input, and says so. */
+watching = false;
+{
+    const sweepStart = Date.now();
+    await run("mkdir -p /tmp/sweep; generate-qr-code -s hello > /tmp/sweep/s.png; echo hello | chef gzip > /tmp/sweep/s.gz; chef zip --filename a.txt -s hello > /tmp/sweep/s.zip; chef tar --filename a.txt -s hello > /tmp/sweep/s.tar");
+    const result = await page.evaluate(async (network) => {
+        const { sh, fs, engine, registry } = window.ctf;
+        const { Stream, Sink } = await import("./app/shell.js");
+        const text = (value) => new TextEncoder().encode(value);
+        const samples = [
+            ["text", text("Hello, World! 123\n")],
+            ["hex", text("48656c6c6f2c20576f726c6421\n")],
+            ["Base64", text("SGVsbG8sIFdvcmxkIQ==\n")],
+            ["a number", text("255\n")],
+            ["JSON", text('{"name":"kali","list":[1,2,3]}\n')],
+            ["a web address", text("https://example.com/path?q=a%20b#top\n")],
+            ["an IP range", text("10.0.0.0/30\\n")],
+            ["a date", text("2026-12-10 10:00:00\n")],
+            ["a PNG image", fs.readFile("/tmp/sweep/s.png")],
+            ["a gzip file", fs.readFile("/tmp/sweep/s.gz")],
+            ["a zip file", fs.readFile("/tmp/sweep/s.zip")],
+            ["a tar file", fs.readFile("/tmp/sweep/s.tar")],
+        ];
+        const rows = [];
+        for (const op of registry.list) {
+            if (network.includes(op.name)) continue;
+            const row = { slug: op.slug, module: op.module, status: null, sample: null, ms: 0, tries: 0, err: "" };
+            const t0 = performance.now();
+            for (const [label, data] of samples) {
+                const o = new Sink(false), e = new Sink(false);
+                let timer;
+                const limit = new Promise((resolve) => { timer = setTimeout(() => { sh.interrupt(); engine.cancel(); resolve("timeout"); }, 45000); });
+                let status;
+                try { status = await Promise.race([sh.run("chef " + op.slug, { stdin: new Stream(data.slice()), out: o, err: e }), limit]); }
+                catch (err) { status = "threw: " + String(err && err.message ? err.message : err); }
+                clearTimeout(timer);
+                row.tries++;
+                if (row.err === "") row.err = new TextDecoder().decode(e.bytes()).slice(0, 160);
+                if (status === "timeout") await new Promise((resolve) => setTimeout(resolve, 200));
+                if (status === 0) { row.status = 0; row.sample = label; break; }
+                if (status !== 1) { row.status = status; row.sample = label; break; }
+                row.status = 1;
+            }
+            row.ms = Math.round(performance.now() - t0);
+            rows.push(row);
+        }
+        return { rows, samples: samples.length };
+    }, NETWORK);
+    const rows = result.rows;
+    const ok = rows.filter((r) => r.status === 0), refused = rows.filter((r) => r.status === 1), other = rows.filter((r) => r.status !== 0 && r.status !== 1);
+    console.log(`every operation once (all but the ${NETWORK.length} that use the network): ${rows.length} run in ${((Date.now() - sweepStart) / 1000).toFixed(0)} s. ${ok.length} gave a result on one of ${result.samples} sample inputs (${ok.filter((r) => r.sample === "text").length} on plain text), ${refused.length} need a key or a special input, ${other.length} did something else.`);
+    const slow = rows.filter((r) => r.ms > 5000).map((r) => `${r.slug} ${(r.ms / 1000).toFixed(1)} s`);
+    if (slow.length) console.log("slower than 5 s: " + slow.join(", "));
+    for (const r of other) console.log(`   ${r.slug}: ${r.status} on ${r.sample}. ${r.err}`);
+    check("no operation hangs or breaks the terminal", other.map((r) => r.slug), []);
+    check("all operations were run", rows.length + NETWORK.length, await page.evaluate(() => window.ctf.registry.list.length));
+    check("the operations that use the network are commands too", await out("type http-request dns-over-https"), "http-request is the CyberChef operation HTTP request\ndns-over-https is the CyberChef operation DNS over HTTPS\n");
+    check("most operations give a result on a sample input", ok.length > rows.length * 0.6, true);
+    check("an operation that refuses says why", refused.filter((r) => r.err.trim() === "").map((r) => r.slug), []);
+    if (shots) { await mkdir(shots, { recursive: true }); await writeFile(join(shots, "every-operation.json"), JSON.stringify(rows, null, 1)); }
+    check("works after the sweep", await out("from-base64 -s aGVsbG8="), "hello");
+    await run("rm -r /tmp/sweep");
+}
+watching = true;
+
+/* ---------------------------------------------- the page, as a person */
+const screen = () => page.evaluate(() => window.ctf.screen());
+const type = async (text) => { await page.keyboard.type(text, { delay: 5 }); };
+const tab = () => page.keyboard.press("Tab");
+const waitScreen = async (re, ms = 20000) => {
+    const end = Date.now() + ms;
+    for (;;) { const text = await screen(); if (re.test(text)) return text; if (Date.now() > end) return text; await page.waitForTimeout(100); }
+};
+await page.evaluate(() => window.ctf.sh.run("cd ~", { stdin: { tty: true, rest: () => new Uint8Array(0) }, out: { write() {}, tty: false }, err: { write() {}, tty: false } }));
+await page.click("#terminal");
+await type("clear\n");
+await type("echo typed-$((6*7))\n");
+check("typing a command", await waitScreen(/typed-42/), /typed-42/);
+check("the prompt looks like Kali", await screen(), /┌──\(kali㉿ctf\)-\[~\]\n└─\$ /);
+await type("from-mors"); await tab(); await type("-s '.... ..'\n");
+check("Tab completes a command", await waitScreen(/\nHI\n/), /from-morse-code -s '\.\.\.\. \.\.'\nHI\n/);
+await type("cat samples/lay"); await tab(); await type("| from-hex | from-base64\n");
+check("Tab completes a file", await waitScreen(/flag\{peel_the_layers\}/), /cat samples\/layers\.txt \| from-hex \| from-base64\nflag\{peel_the_layers\}\n┌/);
+await type("rot13 --am"); await tab(); await type("3 -s abc\n");
+check("Tab completes an option", await waitScreen(/\ndef\n/), /rot13 --amount 3 -s abc\ndef\n/);
+await type("from-base"); await tab(); await tab();
+check("Tab twice lists the choices", await waitScreen(/from-base92\s*\n┌──\(kali㉿ctf\)-\[~\]\n└─\$ from-base$/), /from-base32\s+from-base45[\s\S]*┌──\(kali㉿ctf\)-\[~\]\n└─\$ from-base$/);
+await page.keyboard.press("Control+c");
+await type("magic < samples/layers.txt\n");
+check("magic on the screen", await waitScreen(/Copy a recipe and run it/), / #  Recipe\s+Result\n[\s\S]*from-hex --delimiter None \| from-base64\s+flag\{peel_the_layers\}/);
+await shot("1-magic");
+await type("echo 'two\n");
+check("an open quote asks for more", await waitScreen(/\n> $/), /\n> $/);
+await type("lines'\n");
+check("the quote closes", await waitScreen(/two\nlines\n/), /two\nlines\n/);
+await type("sleep 30\n");
+await page.waitForTimeout(500);
+await page.keyboard.press("Control+c");
+await type("echo after-stop\n");
+check("Ctrl+C stops a command", await waitScreen(/after-stop\n/, 5000), /after-stop\n/);
+await page.keyboard.press("ArrowUp");
+await page.keyboard.press("ArrowUp");
+await page.keyboard.press("Enter");
+check("Up recalls a command", (await waitScreen(/sleep 30\n[\s\S]*sleep 30/, 3000)).match(/sleep 30/g).length >= 2, true);
+await page.waitForTimeout(300);
+await page.keyboard.press("Control+c");
+await type("clear\n");
+await type("from-base64\n");
+check("an operation typed alone says there was no input", await waitScreen(/There was no input/), /from-base64\nThere was no input\. Give some with -s 'TEXT'/);
+await type("generate-uuid | wc -c\n");
+check("an operation that needs no input stays quiet", await waitScreen(/\n36\n/), /generate-uuid \| wc -c\n36\n/);
+await type("printf '\\x00\\x01\\x02binary' \n");
+check("binary output is shown as a dump", await waitScreen(/binary data, 9 bytes/), /binary data, 9 bytes[\s\S]*00 01 02 62 69/);
+await type("clear\n");
+
+/* the operations panel */
+await page.fill("#op-search", "rot13");
+check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 506 operations$/);
+await page.click("#op-list .op-use");
+await type("-s Uryyb\n");
+check("a click types the command", await waitScreen(/rot13 -s Uryyb\nHello/), /rot13 -s Uryyb\nHello/);
+await page.click("#op-list .op-help");
+check("Help prints the manual", await waitScreen(/CyberChef operation, in /), /ROT13\n\s+CyberChef operation/);
+await page.selectOption("#op-category", "Hashing");
+await page.fill("#op-search", "");
+check("a category narrows the list", await page.textContent("#op-count"), /^\d\d of 506 operations$/);
+await shot("2-panel");
+
+/* editor, viewer, CyberChef link */
+await page.click("#terminal");
+await type("clear\n");
+await type("edit notes.txt\n");
+await page.waitForSelector("#edit-area:not([disabled])");
+await page.fill("#edit-area", "first note\nflag{kept}\n");
+await page.click("#edit-save");
+await page.click("#terminal");
+await type("cat notes.txt\n");
+check("the editor saves a file", await waitScreen(/flag\{kept\}/), /first note\nflag\{kept\}/);
+await type("generate-qr-code -s hello > qr.png; file qr.png; view qr.png\n");
+check("an image file is made", await waitScreen(/qr\.png: /), /qr\.png: .*(PNG|png)/);
+await page.waitForSelector("#view-frame:not([hidden])");
+check("the viewer shows the image", await page.frameLocator("#view-frame").locator("img").count(), 1);
+await shot("3-viewer");
+await type("printf 'a,b\\n1,2\\n' | to-table\n");
+check("a text table keeps its lines", await waitScreen(/\| 1 \| 2 \|/), /\+---\+---\+\n\| a \| b \|\n(\+---\+---\+\n)?\| 1 \| 2 \|\n\+---\+---\+/);
+await type("printf 'a,b\\n1,2\\n' | to-table --format html\n");
+await waitScreen(/shows this result as CyberChef draws it/);
+check("a table result opens in the viewer", await page.frameLocator("#view-frame").locator("table").count(), 1);
+await type("cat samples/layers.txt | from-hex | from-base64\n");
+await waitScreen(/flag\{peel_the_layers\}\n/);
+const link = await page.getAttribute("#btn-chef", "href");
+check("the CyberChef link carries the recipe", link, /CyberChef_v[\d.]+\.html#recipe=From_Hex/);
+{
+    const gui = await context.newPage();
+    await gui.goto(link);
+    let shown = "";
+    for (let n = 0; n < 150; n++) { shown = await gui.evaluate(() => document.body.innerText); if (shown.includes("flag{peel_the_layers}")) break; await gui.waitForTimeout(200); }
+    check("the CyberChef page opens with the same recipe and input, and gives the same answer", shown.includes("flag{peel_the_layers}"), true);
+    await gui.close();
+}
+
+/* a file from the computer */
+{
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#btn-send")]);
+    await chooser.setFiles({ name: "from-computer.txt", mimeType: "text/plain", buffer: Buffer.from("c2VudCBmcm9tIHRoZSBjb21wdXRlcg==") });
+    await page.waitForFunction(() => /Received from-computer\.txt/.test(document.getElementById("note").textContent));
+    check("Send a file", await out("from-base64 < from-computer.txt"), "sent from the computer");
+    const [download] = await Promise.all([page.waitForEvent("download"), run("download notes.txt")]);
+    check("download", download.suggestedFilename(), "notes.txt");
+}
+
+/* Get a file: the button asks for a path and downloads the file */
+{
+    await page.click("#btn-get");
+    await page.fill("#get-path", "samples/rot.txt");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click('#get-dialog button[value="ok"]')]);
+    check("Get a file", download.suggestedFilename(), "rot.txt");
+    await page.click("#btn-get");
+    await page.fill("#get-path", "no-such-file");
+    await page.click('#get-dialog button[value="ok"]');
+    await page.waitForFunction(() => /no-such-file/.test(document.getElementById("note").textContent), null, { timeout: 5000 }).catch(() => {});
+    check("Get a file says when there is none", await page.textContent("#note"), "There is no file no-such-file.");
+}
+
+/* copy and paste with the keyboard */
+{
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.click("#terminal");
+    await type("clear\n");
+    await page.evaluate(() => navigator.clipboard.writeText("echo pasted-$((40+2))"));
+    await page.keyboard.press("Control+v");
+    await page.keyboard.press("Enter");
+    check("Ctrl+V pastes", await waitScreen(/pasted-42\n/), /echo pasted-\$\(\(40\+2\)\)\npasted-42\n/);
+    await page.evaluate(() => { window.ctf.selectAll(); });
+    await page.keyboard.press("Control+c");
+    await page.waitForTimeout(300);
+    check("Ctrl+C copies the selection", await page.evaluate(() => navigator.clipboard.readText()), /pasted-42/);
+    await type("echo still-here\n");
+    check("and the terminal goes on", await waitScreen(/still-here\n/), /still-here\n/);
+}
+
+/* files and history are still there after a reload */
+await page.waitForTimeout(1200);
+await page.reload();
+await page.waitForFunction(() => window.ctf && window.ctf.ready, null, { timeout: 90000 });
+check("files are kept across a reload", await out("cat ~/notes.txt"), "first note\nflag{kept}\n");
+check("the page says so", await page.evaluate(() => window.ctf.screen()), /Your files from last time are here/);
+check("history is kept", await page.evaluate(() => window.ctf.term.history.includes("cat notes.txt")), true);
+
+/* a narrow screen */
+await page.setViewportSize({ width: 390, height: 800 });
+await page.waitForTimeout(400);
+check("no sideways scroll on a phone", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
+await shot("4-phone");
+await page.setViewportSize({ width: 1440, height: 900 });
+
+/* Erase my files: the files of the visitor go, the practice files come back */
+{
+    await page.click("#btn-reset");
+    await Promise.all([page.waitForNavigation(), page.click('#reset-dialog button[value="ok"]')]);
+    await page.waitForFunction(() => window.ctf && window.ctf.ready, null, { timeout: 90000 });
+    check("Erase my files", await out("ls ~; ls ~/samples | wc -l"), /^README\.txt\s+samples\n8\n$/);
+    check("the history goes too", await page.evaluate(() => window.ctf.term.history.length), 0);
+}
+
+check("no errors in the page", problems, []);
+console.log(`${passed} passed, ${failed} failed`);
+await browser.close();
+close();
+process.exit(failed ? 1 : 0);

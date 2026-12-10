@@ -1,0 +1,585 @@
+/* The commands that use CyberChef: one command per operation, plus chef,
+   ops, man, magic output, recipe, and Unix-style commands (md5sum, gunzip,
+   unzip, file) that hand the work to an operation. */
+
+import { findOp, parseArgs, manPage, recipeToCommand, recipeToChef, parseRecipe, stepToCommand, TEXT_DISH } from "./chef-ops.js";
+import { resultText, wrap } from "./html-text.js";
+import { enc, bin, show, isUtf8, looksBinary, humanSize, concat } from "./bytes.js";
+import { UsageError, Failure, Interrupt, quote } from "./shell.js";
+import { Aborted, DISH } from "./chef-engine.js";
+import { getopt } from "./cmds-core.js";
+import { FsError, VFS } from "./vfs.js";
+
+const RED = "\x1b[31m", DIM = "\x1b[2m", BOLD = "\x1b[1m", CYAN = "\x1b[36m", OFF = "\x1b[0m";
+const paint = (c, color, text) => (c.tty ? color + text + OFF : text);
+const clip = (text, width) => ([...text].length > width ? [...text].slice(0, Math.max(width - 3, 1)).join("") + "..." : text);
+const printable = (text) => text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ".").replace(/[\n\t]/g, " ");
+
+export const HELP = `This terminal runs in your browser. Your files and commands stay on this computer.
+
+It has two kinds of commands.
+
+1. Everyday commands, as on Kali: ls cd cat echo grep sort uniq cut tr sed awk
+   head tail wc xxd strings base64 find file and more. Type: commands
+
+2. Every CyberChef operation, as a command. From Base64 is from-base64,
+   XOR Brute Force is xor-brute-force, AES Decrypt is aes-decrypt.
+
+Find an operation      ops base64          ops -c hashing        ops -a
+Read its help          man from-base64     from-base64 --help
+Run it on text         from-base64 -s 'aGVsbG8='
+Run it on a file       from-base64 < secret.txt      from-base64 -i secret.txt
+Chain operations       cat secret.txt | from-hex | gunzip | rot13
+Let CyberChef guess    magic -s 'aGVsbG8gd29ybGQ='
+Save the result        from-base64 < in.txt > out.bin       or -o out.bin
+See the last recipe    recipe              open it in CyberChef: cyberchef
+
+Options have the names CyberChef shows, in lower case with dashes:
+    rot13 --amount 5            xor --key utf8:secret          aes-decrypt --help
+A value without a name fills the first free option:  rot13 5
+One letter is enough when only one option starts with it:  chef head -n 3
+
+The newline at the end. Operations that take text ignore one newline at the end
+of their input and give it back, so echo and cat work as you expect. Operations
+that take bytes count every byte, as the tools on Linux do:
+    echo hello | md5          the MD5 of hello and a newline, same as md5sum
+    echo -n hello | md5       the MD5 of hello
+Add --exact to an operation to keep the newline. Its man page says which kind
+it is.
+
+An operation that cannot use its input says why and sets the exit status to 1,
+so && and || work.
+
+Files: the toolbar sends a file to this terminal and gets one back. So do the
+commands upload and download FILE. Files stay in this browser. Sample files
+are in ~/samples. Edit a file with: edit FILE
+
+The shell knows pipes, > and < redirection, variables, $(command), for and
+while loops, if, functions, and Tab to complete names.
+
+Four commands contact a web address when you run them: curl, wget,
+http-request and dns-over-https. Nothing else uses the network.
+`;
+
+export function registerChef(sh, registry, engine, host) {
+    const fs = sh.fs;
+
+    const infoOf = (step) => registry.byName.get(step.op);
+    const BYTES_OUT = new Set(["string", "byteArray", "ArrayBuffer"]);
+    const NEWLINE = enc("\n"), CRLF = enc("\r\n");
+    /* The kinds of result that are text. CyberChef's answer names the kind after
+       it has been turned into bytes, so the kind is read from the result itself. */
+    const TEXT_RAW = new Set([DISH.STRING, DISH.NUMBER, DISH.BIG_NUMBER, DISH.JSON]);
+
+    /** Split steps into the parts that each run as one CyberChef recipe.
+        Text and bytes move from part to part the way a pipe moves them. A result
+        that is more than bytes (JSON, files, a number) stays inside CyberChef for
+        the next operation, and so does everything when an operation steers the
+        recipe (Fork, Jump, Register). */
+    const partsOf = (steps) => {
+        if (steps.some((step) => infoOf(step).flowControl)) return [steps];
+        const parts = [];
+        let part = [];
+        for (const step of steps) {
+            part.push(step);
+            if (BYTES_OUT.has(infoOf(step).outputType)) { parts.push(part); part = []; }
+        }
+        if (part.length) parts.push(part);
+        return parts;
+    };
+
+    /** The newline at the end of `data` that a text operation ignores, or null. */
+    const finalNewline = (data, step) => {
+        if (step.exact || !data.length || data[data.length - 1] !== 10) return null;
+        const op = infoOf(step);
+        if (!(TEXT_DISH.has(op.inputType) || (op.name === "Magic" && !looksBinary(data)))) return null;
+        return data.length > 1 && data[data.length - 2] === 13 ? CRLF : NEWLINE;
+    };
+
+    /** The bytes of a result, for a pipe or a file. */
+    const outBytes = async (run) => {
+        if (run.bytes !== null && run.bytes !== undefined) return run.bytes;
+        const raw = run.dish || {};
+        if (raw.type === DISH.HTML) {
+            const text = resultText(String(raw.value));
+            return enc(text === "" ? "" : text.replace(/\n*$/, "\n"));
+        }
+        return engine.dishBytes(raw);
+    };
+
+    /** Run steps on bytes. Never prints. Gives { failed, at, message } when an
+        operation refuses, else { bytes, dish, html }. `input` is what the
+        CyberChef page should get to show the same thing. */
+    async function runSteps(input, steps) {
+        const parts = partsOf(steps);
+        let data = input, shown = input, done = 0, givenBack = false, result = null;
+        for (let n = 0; n < parts.length; n++) {
+            const part = parts[n];
+            const cut = finalNewline(data, part[0]);
+            if (cut) { data = data.subarray(0, data.length - cut.length); if (n === 0) shown = data; }
+            else if (givenBack) shown = input;
+            try { result = await engine.bake(data, part.map((step) => ({ op: step.op, args: step.args }))); }
+            catch (e) {
+                if (e instanceof Aborted) throw new Interrupt();
+                return { failed: true, at: done, message: String(e && e.message ? e.message : e), input: shown };
+            }
+            const stopped = typeof result.progress === "number" && result.progress < part.length;
+            if (result.error !== null || stopped) {
+                const at = done + Math.min(Math.max(result.progress || 0, 0), part.length - 1);
+                const message = result.error !== null ? resultText(result.error) : result.bytes !== null ? show(result.bytes) : resultText(result.html || "");
+                return { failed: true, at, message: message.trim() || "the operation did not work", input: shown };
+            }
+            done += part.length;
+            givenBack = cut !== null && result.html === null && !!result.dish && TEXT_RAW.has(result.dish.type);
+            if (givenBack) result.bytes = concat([await outBytes(result), cut]);
+            if (n < parts.length - 1) data = await outBytes(result);
+        }
+        return { failed: false, bytes: result.bytes, dish: result.dish, html: result.html, input: shown };
+    }
+
+    /** Bake a recipe for the shell. Returns the exit status. */
+    async function bake({ steps, first, last, io, sh: shell, names }) {
+        const label = names[0];
+        let input;
+        try {
+            if (first.inText !== null && first.inText !== undefined) input = enc(first.inText);
+            else if (first.inFile !== null && first.inFile !== undefined) input = fs.readFile(fs.resolve(first.inFile, shell.cwd));
+            else input = io.stdin.tty ? new Uint8Array(0) : io.stdin.rest();
+        } catch (e) {
+            if (e instanceof FsError) { io.err.write(`${label}: ${e.message}\n`); return 1; }
+            throw e;
+        }
+        const run = await runSteps(input, steps);
+        host.lastBake = { steps: steps.map((step) => ({ op: step.op, args: step.args })), input: run.input.length <= 100000 ? run.input : null };
+        /* Typed alone at the prompt, an operation gets no input. Say so when nothing useful came out. */
+        const alone = io.stdin.tty && (first.inText === null || first.inText === undefined) && (first.inFile === null || first.inFile === undefined);
+        const hint = () => { if (alone) io.err.write(paint({ tty: io.err.tty }, DIM, "There was no input. Give some with -s 'TEXT', with -i FILE or < FILE, or through a pipe.") + "\n"); };
+        if (run.failed) {
+            const op = infoOf(steps[run.at]);
+            io.err.write(paint({ tty: io.err.tty }, RED, `${op ? op.slug : label}: ${run.message}`) + "\n");
+            hint();
+            return 1;
+        }
+        const raw = run.dish || {};
+        const files = raw.type === DISH.FILE ? [raw.value] : raw.type === DISH.LIST_FILE ? raw.value : null;
+        const saveDir = last.saveDir === undefined ? null : last.saveDir;
+        const outFile = last.outFile === undefined ? null : last.outFile;
+        const lastOp = steps[steps.length - 1].op;
+        const isMagic = lastOp === "Magic" && raw.type === DISH.JSON && Array.isArray(raw.value);
+        if (saveDir !== null) {
+            if (!files) { io.err.write(`${label}: this result is not a set of files, so -x has nothing to save. Use -o FILE.\n`); return 1; }
+            const dir = fs.resolve(saveDir, shell.cwd);
+            fs.mkdir(dir, { parents: true });
+            for (const file of files) {
+                const name = String(file.name || "file").replace(/^\/+/, "");
+                const path = fs.resolve(name, dir);
+                if (path !== dir && !path.startsWith(dir === "/" ? "/" : dir + "/")) { io.err.write(`${label}: skipped ${name}\n`); continue; }
+                if (name.endsWith("/")) { fs.mkdir(path, { parents: true }); continue; }
+                fs.mkdir(VFS.split(path)[0], { parents: true });
+                fs.writeFile(path, new Uint8Array(await file.arrayBuffer()));
+                io.out.write(`  saved ${saveDir.replace(/\/$/, "")}/${name}\n`);
+            }
+            return 0;
+        }
+        const plain = async () => (isMagic ? enc(magicLines(raw.value)) : outBytes(run));
+        if (outFile !== null) {
+            try { fs.writeFile(fs.resolve(outFile, shell.cwd), await plain()); }
+            catch (e) { if (e instanceof FsError) { io.err.write(`${label}: ${e.message}\n`); return 1; } throw e; }
+            return 0;
+        }
+        if (!io.out.tty) { io.out.write(await plain()); return 0; }
+        if (isMagic) { io.out.write(magicTable(raw.value, shell.host.cols ? shell.host.cols() : 80)); return 0; }
+        if (files && files.length) {
+            io.out.write(`${files.length} file${files.length === 1 ? "" : "s"}:\n` + files.map((file) => `  ${file.name}  ${DIM}${humanSize(file.size)}${OFF}`).join("\n") + `\nSave ${files.length === 1 ? "it" : "them"} to a folder: add -x FOLDER\n`);
+            if (run.html !== null && host.view) host.view(run.html, lastOp, false);
+            return 0;
+        }
+        if (run.html !== null) {
+            const text = resultText(run.html);
+            if (text !== "") io.out.write(text + "\n");
+            const rich = /<(img|svg|canvas|table)\b/i.test(run.html);
+            if (host.view) host.view(run.html, lastOp, rich);
+            if (rich) io.out.write(`${DIM}The viewer beside the terminal shows this result as CyberChef draws it.${OFF}\n`);
+            return 0;
+        }
+        io.out.write(run.bytes);
+        if (!run.bytes.length) hint();
+        return 0;
+    }
+    sh.host.bake = bake;
+
+    const magicRecipe = (option) => (option.recipe && option.recipe.length ? recipeToCommand(registry, option.recipe) : "(no change)");
+    /** Magic's guesses for a pipe or a file: one line each, the recipe, a tab, the result. */
+    function magicLines(options) {
+        return options.map((option) => `${magicRecipe(option)}\t${printable(String(option.data === undefined ? "" : option.data))}\n`).join("");
+    }
+
+    function magicTable(options, cols) {
+        if (!options.length) return "Nothing matched. Try: magic --intensive-mode, or give a crib with --crib 'flag{'\n";
+        const rows = options.map((option, n) => {
+            const recipe = magicRecipe(option);
+            const props = [];
+            if (option.fileType) props.push(`file type ${option.fileType.name || option.fileType.mime || option.fileType.ext || "found"}`);
+            if (option.matchesCrib) props.push("matches the crib");
+            if (option.isUTF8) props.push("valid UTF-8");
+            if (typeof option.entropy === "number") props.push(`entropy ${option.entropy.toFixed(2)}`);
+            return { n: String(n + 1), recipe, data: printable(String(option.data === undefined ? "" : option.data)), props: props.join(", ") };
+        });
+        const recipeWidth = Math.min(Math.max(...rows.map((r) => r.recipe.length), 6), Math.max(Math.floor(cols * 0.42), 20));
+        const dataWidth = Math.max(cols - recipeWidth - 8, 16);
+        let out = `${BOLD} #  ${"Recipe".padEnd(recipeWidth)}  Result${OFF}\n`;
+        for (const row of rows) {
+            out += `${row.n.padStart(2)}  ${CYAN}${clip(row.recipe, recipeWidth).padEnd(recipeWidth)}${OFF}  ${clip(row.data, dataWidth)}\n`;
+            if (row.recipe.length > recipeWidth) out += `    ${DIM}${row.recipe}${OFF}\n`;
+            if (row.props) out += `    ${DIM}${row.props}${OFF}\n`;
+        }
+        return out + `${DIM}Copy a recipe and run it on your data, for example: cat FILE | ${rows[0].recipe === "(no change)" ? "from-base64" : clip(rows[0].recipe, 50)}${OFF}\n`;
+    }
+
+    /* ---------------------------------------- one command per operation */
+
+    const specOf = (op) => (argv) => {
+        const parsed = parseArgs(op, argv);
+        if (parsed.help || parsed.errors.length) return null;
+        return { steps: [{ op: op.name, args: parsed.values, exact: parsed.exact }], inFile: parsed.inFile, inText: parsed.inText, outFile: parsed.outFile, saveDir: parsed.saveDir,
+            ownInput: parsed.inFile !== null || parsed.inText !== null, ownOutput: parsed.outFile !== null || parsed.saveDir !== null };
+    };
+    const runOp = async (op, c, argv) => {
+        const parsed = parseArgs(op, argv);
+        if (parsed.help) { c.out(manPage(op, c.cols)); return 0; }
+        if (parsed.errors.length) { c.err(parsed.errors.map((e) => `${op.slug}: ${e}`).join("\n") + `\nSee the options with: ${op.slug} --help\n`); return 2; }
+        const spec = specOf(op)(argv);
+        return bake({ steps: spec.steps, first: spec, last: spec, io: c.io, sh, names: [c.name] });
+    };
+    for (const op of registry.list) {
+        if (sh.commands.has(op.slug)) continue;
+        sh.register(op.slug, (c) => runOp(op, c, c.args), { summary: op.summary, group: "chef", chef: specOf(op), op: op.name });
+    }
+
+    /** A recipe step for an operation with some options, for the wrappers below. */
+    const step = (name, argv = []) => {
+        const op = registry.byName.get(name);
+        if (!op) throw new UsageError(`this CyberChef has no operation ${name}`);
+        const parsed = parseArgs(op, argv);
+        if (parsed.errors.length) throw new UsageError(parsed.errors.join("; "));
+        return { op: name, args: parsed.values };
+    };
+    /** Run steps on bytes and get the result back. An operation that refuses ends the command. */
+    const chefRun = async (bytes, steps) => {
+        const run = await runSteps(bytes, steps);
+        if (run.failed) throw new Failure(run.message);
+        return run;
+    };
+    const chefBytes = async (bytes, steps) => outBytes(await chefRun(bytes, steps));
+    const chefText = async (bytes, steps) => show(await chefBytes(bytes, steps));
+    const dataOf = async (c, name) => (name === undefined || name === "-" ? c.input() : fs.readFile(c.path(name)));
+
+    /* ------------------------------------------------------------- chef */
+
+    const recipeSteps = (text) => {
+        const steps = [];
+        for (const item of parseRecipe(text)) {
+            if (item.disabled) continue;
+            const found = registry.byName.get(item.op) || findOp(registry, item.op).op;
+            if (!found) throw new UsageError(`the recipe names an operation this CyberChef does not have: ${item.op}`);
+            steps.push({ op: found.name, args: item.args });
+        }
+        if (!steps.length) throw new UsageError("the recipe is empty");
+        return steps;
+    };
+    const chefSpec = (argv) => {
+        if (!argv.length) return null;
+        const a = argv[0];
+        if (a === "-r" || a === "--recipe" || a === "-f" || a === "--recipe-file") {
+            if (argv[1] === undefined) return null;
+            let steps;
+            try { steps = recipeSteps(a === "-r" || a === "--recipe" ? argv[1] : show(fs.readFile(fs.resolve(argv[1], sh.cwd)))); } catch { return null; }
+            const more = argv.slice(2).filter((word) => word !== "--exact");
+            if (more.length !== argv.length - 2) steps.forEach((step) => { step.exact = true; });
+            const { o, rest } = (() => { try { return getopt(more, "", "isox"); } catch { return { o: null, rest: [] }; } })();
+            if (!o || rest.length) return null;
+            return { steps, inFile: o.i === undefined ? null : o.i, inText: o.s === undefined ? null : o.s, outFile: o.o === undefined ? null : o.o, saveDir: o.x === undefined ? null : o.x,
+                ownInput: o.i !== undefined || o.s !== undefined, ownOutput: o.o !== undefined || o.x !== undefined };
+        }
+        if (a.startsWith("-")) return null;
+        const found = findOp(registry, a);
+        return found.op ? specOf(found.op)(argv.slice(1)) : null;
+    };
+    sh.register("chef", async (c) => {
+        const a = c.args[0];
+        if (a === undefined || a === "-h" || a === "--help") {
+            c.out(`chef runs CyberChef ${host.chefVersion || ""} operations.\n\n  chef OPERATION [options]     run one operation, for example: chef from-base64\n  chef -l [WORDS]              list operations, same as: ops\n  chef -r 'RECIPE'             run a recipe copied from CyberChef (its text or JSON form)\n  chef -f FILE                 run a recipe kept in a file\n\nAfter a recipe: -s TEXT or -i FILE gives the input, -o FILE keeps the result,\n-x FOLDER saves file results, --exact keeps a final newline of the input.\n\nEvery operation is also a command of its own. Read: help\n`);
+            return 0;
+        }
+        if (a === "-l" || a === "--list") return sh.invoke(["ops", ...c.args.slice(1)], c.io);
+        if (a === "-r" || a === "--recipe" || a === "-f" || a === "--recipe-file") {
+            if (c.args[1] === undefined) throw new UsageError(`${a} needs a recipe`);
+            const steps = recipeSteps(a === "-r" || a === "--recipe" ? c.args[1] : show(fs.readFile(c.path(c.args[1]))));
+            const more = c.args.slice(2).filter((word) => word !== "--exact");
+            if (more.length !== c.args.length - 2) steps.forEach((step) => { step.exact = true; });
+            const { o, rest } = getopt(more, "", "isox");
+            if (rest.length) throw new UsageError(`unexpected argument: ${rest[0]}`);
+            const spec = { inFile: o.i === undefined ? null : o.i, inText: o.s === undefined ? null : o.s, outFile: o.o === undefined ? null : o.o, saveDir: o.x === undefined ? null : o.x };
+            return bake({ steps, first: spec, last: spec, io: c.io, sh, names: ["chef"] });
+        }
+        const found = findOp(registry, a);
+        if (!found.op) {
+            c.err(`chef: no operation is called ${a}\n`);
+            if (found.others.length) c.err("Did you mean: " + found.others.slice(0, 12).map((op) => op.slug).join(", ") + (found.others.length > 12 ? ", ..." : "") + "\n");
+            else c.err("Search with: ops WORD\n");
+            return 127;
+        }
+        return runOp(found.op, c, c.args.slice(1));
+    }, { summary: "run a CyberChef operation or a whole recipe", group: "chef-tools", chef: chefSpec });
+
+    /* -------------------------------------------------- finding and help */
+
+    const listOps = (c, ops) => {
+        const width = Math.min(Math.max(...ops.map((op) => op.slug.length), 4), 34);
+        for (const op of ops) c.out(`${paint(c, CYAN, op.slug.padEnd(width))}  ${clip(op.summary, Math.max(c.cols - width - 3, 20))}\n`);
+    };
+    sh.register("ops", (c) => {
+        const last = c.args[c.args.length - 1];
+        const { o, rest } = getopt(last === "-c" || last === "--category" ? c.args.slice(0, -1) : c.args, "a", "c", { all: "a", category: "c" });
+        if (o.c !== undefined) {
+            const key = o.c.toLowerCase();
+            const cat = registry.categories.find((name) => name.toLowerCase() === key) || registry.categories.find((name) => name.toLowerCase().includes(key));
+            if (!cat) { c.err(`ops: no category matches ${o.c}. The categories are:\n  ${registry.categories.join("\n  ")}\n`); return 1; }
+            const ops = registry.list.filter((op) => op.categories.includes(cat));
+            c.out(paint(c, BOLD, `${cat}: ${ops.length} operations`) + "\n");
+            listOps(c, ops);
+            return 0;
+        }
+        if (!rest.length && !o.a) {
+            c.out(`${registry.list.length} CyberChef operations, in these categories:\n\n`);
+            for (const cat of registry.categories) c.out(`  ${String(registry.list.filter((op) => op.categories.includes(cat)).length).padStart(3)}  ${cat}\n`);
+            c.out(`\nList a category    ops -c hashing\nSearch             ops base64        ops aes decrypt\nList everything    ops -a\n`);
+            return 0;
+        }
+        const words = rest.map((word) => word.toLowerCase());
+        const inName = (op) => words.every((word) => op.name.toLowerCase().includes(word) || op.slug.includes(word));
+        const inText = (op) => words.every((word) => (op.name + " " + op.slug + " " + op.description).toLowerCase().includes(word));
+        const first = registry.list.filter(inName);
+        const more = registry.list.filter((op) => !first.includes(op) && inText(op));
+        if (!first.length && !more.length) { c.err(`ops: nothing matches ${rest.join(" ")}\n`); return 1; }
+        listOps(c, first);
+        if (more.length && words.length) { c.out(paint(c, DIM, `\nAlso mentioned in the description of ${more.length} more:`) + "\n"); listOps(c, more.slice(0, 15)); if (more.length > 15) c.out(paint(c, DIM, `... and ${more.length - 15} more`) + "\n"); }
+        else listOps(c, more);
+        return 0;
+    }, { summary: "find CyberChef operations: ops base64, ops -c hashing", group: "chef-tools" });
+
+    const GROUPS = [["shell", "The shell"], ["files", "Files"], ["text", "Text"], ["bytes", "Bytes"], ["wrappers", "Familiar tools that run a CyberChef operation"], ["chef-tools", "CyberChef"], ["page", "This page"], ["system", "System"]];
+    sh.register("commands", (c) => {
+        for (const [group, title] of GROUPS) {
+            const list = [...sh.commands.values()].filter((cmd) => cmd.group === group).sort((x, y) => (x.name < y.name ? -1 : 1));
+            if (!list.length) continue;
+            c.out(paint(c, BOLD, title) + "\n");
+            const width = Math.max(...list.map((cmd) => cmd.name.length));
+            for (const cmd of list) c.out(`  ${paint(c, CYAN, cmd.name.padEnd(width))}  ${clip(cmd.summary, Math.max(c.cols - width - 5, 20))}\n`);
+            c.out("\n");
+        }
+        c.out(`And ${[...sh.commands.values()].filter((cmd) => cmd.group === "chef").length} CyberChef operations. List them with: ops\n`);
+    }, { summary: "list the everyday commands", group: "chef-tools" });
+
+    const manual = (c, name) => {
+        const cmd = sh.commands.get(name);
+        if (cmd && cmd.group !== "chef") { c.out(`${name}\n    ${cmd.summary}\n`); if (registry.bySlug.has(name)) c.out(`\nCyberChef also has an operation with this name. Run it with: chef ${name}. Its help: chef ${name} --help\n`); return 0; }
+        const found = findOp(registry, name);
+        if (found.op) { c.out(manPage(found.op, c.cols)); return 0; }
+        c.err(`No manual entry for ${name}\n`);
+        if (found.others.length) c.err("Did you mean: " + found.others.slice(0, 12).map((op) => op.slug).join(", ") + "\n");
+        return 1;
+    };
+    sh.register("man", (c) => {
+        if (!c.args.length) { c.err("What manual page do you want? For example: man from-base64\n"); return 1; }
+        return manual(c, c.args.join(" "));
+    }, { summary: "read the help of a command: man xor", group: "chef-tools" });
+    sh.register("help", (c) => {
+        if (c.args.length) return manual(c, c.args.join(" "));
+        c.out(HELP);
+        return 0;
+    }, { summary: "how this terminal works", group: "chef-tools" });
+    sh.register("apropos", (c) => {
+        if (!c.args.length) throw new UsageError("usage: apropos WORD");
+        const words = c.args.map((word) => word.toLowerCase());
+        const native = [...sh.commands.values()].filter((cmd) => cmd.group !== "chef" && words.every((word) => (cmd.name + " " + cmd.summary).toLowerCase().includes(word)));
+        for (const cmd of native) c.out(`${paint(c, CYAN, cmd.name)}  ${cmd.summary}\n`);
+        const status = sh.invoke(["ops", ...c.args], { stdin: c.io.stdin, out: c.io.out, err: native.length ? { write() {} } : c.io.err });
+        return native.length ? Promise.resolve(status).then(() => 0) : status;
+    }, { summary: "search commands and operations by a word", group: "chef-tools" });
+
+    sh.register("recipe", (c) => {
+        const last = host.lastBake;
+        if (!last) { c.err("No operation has run yet. Try: from-base64 -s 'aGVsbG8='\n"); return 1; }
+        if (c.args[0] === "--json") { c.out(JSON.stringify(last.steps) + "\n"); return 0; }
+        if (c.args[0] === "--chef") { c.out(recipeToChef(last.steps) + "\n"); return 0; }
+        if (c.args[0] === "--command") { c.out(recipeToCommand(registry, last.steps) + "\n"); return 0; }
+        c.out(`${paint(c, BOLD, "As a command")}\n  ${recipeToCommand(registry, last.steps)}\n\n${paint(c, BOLD, "As CyberChef saves it")}\n${recipeToChef(last.steps).split("\n").map((line) => "  " + line).join("\n")}\n\nRun a saved recipe with: chef -r 'RECIPE'. Open this one in CyberChef with: cyberchef\n`);
+        return 0;
+    }, { summary: "show the last recipe, as a command and as CyberChef saves it", group: "chef-tools" });
+
+    /* --------------------------------------- familiar tools on operations */
+
+    const wrap1 = (name, summary, run) => sh.register(name, run, { summary, group: "wrappers" });
+
+    const sum = (name, opName, argv, label) => wrap1(name, `${label} checksum of files or of what is piped in`, async (c) => {
+        const files = c.args.filter((arg) => !arg.startsWith("-"));
+        let status = 0;
+        for (const file of files.length ? files : ["-"]) {
+            let data;
+            try { data = await dataOf(c, file); } catch (e) { if (e instanceof FsError) { c.err(`${name}: ${file}: ${e.reason}\n`); status = 1; continue; } throw e; }
+            c.out((await chefText(data, [step(opName, argv)])).trim() + "  " + file + "\n");
+        }
+        return status;
+    });
+    sum("md5sum", "MD5", [], "MD5");
+    sum("sha1sum", "SHA1", [], "SHA-1");
+    sum("sha224sum", "SHA2", ["--size", "224"], "SHA-224");
+    sum("sha256sum", "SHA2", ["--size", "256"], "SHA-256");
+    sum("sha384sum", "SHA2", ["--size", "384"], "SHA-384");
+    sum("sha512sum", "SHA2", ["--size", "512"], "SHA-512");
+
+    wrap1("file", "say what kind of data a file holds", async (c) => {
+        const names = c.args.filter((arg) => !arg.startsWith("-"));
+        if (!names.length) throw new UsageError("usage: file FILE...");
+        let status = 0;
+        for (const name of names) {
+            const abs = c.path(name);
+            if (!fs.exists(abs)) { c.out(`${name}: cannot open (No such file or directory)\n`); status = 1; continue; }
+            if (fs.isDir(abs)) { c.out(`${name}: directory\n`); continue; }
+            const data = fs.readFile(abs);
+            if (!data.length) { c.out(`${name}: empty\n`); continue; }
+            const text = await chefText(data.subarray(0, 65536), [step("Detect File Type")]);
+            const type = /File type:\s*(.+)/.exec(text), mime = /MIME type:\s*(.+)/.exec(text), ext = /Extension:\s*(.+)/.exec(text);
+            if (type) { c.out(`${name}: ${type[1].trim()}${ext || mime ? " (" + [ext && ext[1].trim(), mime && mime[1].trim()].filter(Boolean).join(", ") + ")" : ""}\n`); continue; }
+            if (!looksBinary(data) && isUtf8(data)) {
+                const sample = bin(data.subarray(0, 4096));
+                let kind = /[\x80-\xff]/.test(bin(data)) ? "UTF-8 text" : "ASCII text";
+                if (/^#!/.test(sample)) kind = "script, " + kind;
+                else if (/^\s*[{[]/.test(sample)) { try { JSON.parse(show(data)); kind = "JSON data"; } catch { /* plain text */ } }
+                c.out(`${name}: ${kind}${sample.includes("\r\n") ? ", with CRLF line terminators" : ""}\n`);
+                continue;
+            }
+            c.out(`${name}: data\n`);
+        }
+        return status;
+    });
+
+    const unpack = (name, summary, steps, strip) => wrap1(name, summary, async (c) => {
+        const { o, rest } = getopt(c.args, "ckfdv", "", { stdout: "c", keep: "k", decompress: "d" });
+        if (!rest.length) { c.out(await chefBytes(await c.input(), steps())); return 0; }
+        let status = 0;
+        for (const file of rest) {
+            let data;
+            try { data = fs.readFile(c.path(file)); } catch (e) { if (e instanceof FsError) { c.err(`${name}: ${file}: ${e.reason}\n`); status = 1; continue; } throw e; }
+            let out;
+            try { out = await chefBytes(data, steps()); } catch (e) { if (e instanceof Failure || e instanceof UsageError) { c.err(`${name}: ${file}: ${e.message}\n`); status = 1; continue; } throw e; }
+            if (o.c) { c.out(out); continue; }
+            const target = strip.test(file) ? file.replace(strip, "") : file + ".out";
+            fs.writeFile(c.path(target), out);
+            if (!o.k) fs.remove(c.path(file));
+        }
+        return status;
+    });
+    const has = (name) => registry.byName.has(name);
+    if (has("Gunzip")) {
+        unpack("gunzip", "unpack .gz files: gunzip FILE.gz, or -c to print", () => [step("Gunzip")], /\.gz$|\.tgz$/i);
+        wrap1("zcat", "print a .gz file unpacked", async (c) => { for (const file of c.args.length ? c.args : ["-"]) c.out(await chefBytes(await dataOf(c, file), [step("Gunzip")])); });
+    }
+    if (has("Bzip2 Decompress")) {
+        unpack("bunzip2", "unpack .bz2 files", () => [step("Bzip2 Decompress")], /\.bz2$/i);
+        wrap1("bzcat", "print a .bz2 file unpacked", async (c) => { for (const file of c.args.length ? c.args : ["-"]) c.out(await chefBytes(await dataOf(c, file), [step("Bzip2 Decompress")])); });
+    }
+    if (has("Gzip")) {
+        wrap1("gzip", "pack a file as .gz, or unpack with -d", async (c) => {
+            const { o, rest } = getopt(c.args, "ckdfv123456789", "", { stdout: "c", keep: "k", decompress: "d" });
+            if (o.d) return sh.invoke(["gunzip", ...c.args.filter((arg) => arg !== "-d" && arg !== "--decompress")], c.io);
+            if (!rest.length) { c.out(await chefBytes(await c.input(), [step("Gzip")])); return 0; }
+            for (const file of rest) {
+                const out = await chefBytes(fs.readFile(c.path(file)), [step("Gzip", ["--filename", VFS.split(c.path(file))[1]])]);
+                if (o.c) { c.out(out); continue; }
+                fs.writeFile(c.path(file + ".gz"), out);
+                if (!o.k) fs.remove(c.path(file));
+            }
+            return 0;
+        });
+    }
+    const saveFiles = async (c, files, dir, quiet) => {
+        const base = c.path(dir);
+        fs.mkdir(base, { parents: true });
+        for (const file of files) {
+            const name = String(file.name || "file").replace(/^\/+/, "");
+            const path = fs.resolve(name, base);
+            if (path !== base && !path.startsWith(base === "/" ? "/" : base + "/")) continue;
+            if (name.endsWith("/")) { fs.mkdir(path, { parents: true }); continue; }
+            fs.mkdir(VFS.split(path)[0], { parents: true });
+            fs.writeFile(path, new Uint8Array(await file.arrayBuffer()));
+            if (!quiet) c.out(`  inflating: ${dir === "." ? "" : dir.replace(/\/$/, "") + "/"}${name}\n`);
+        }
+    };
+    const filesFrom = async (data, steps) => {
+        const result = await chefRun(data, steps);
+        const raw = result.dish || {};
+        return raw.type === DISH.LIST_FILE ? raw.value : raw.type === DISH.FILE ? [raw.value] : [];
+    };
+    if (has("Unzip")) {
+        wrap1("unzip", "unpack a .zip file: unzip FILE.zip, -l lists, -d FOLDER, -P PASSWORD", async (c) => {
+            const { o, rest } = getopt(c.args, "lpqo", "dP", {});
+            if (!rest.length) throw new UsageError("usage: unzip [-l] [-p] [-d FOLDER] [-P PASSWORD] FILE.zip");
+            const files = await filesFrom(fs.readFile(c.path(rest[0])), [step("Unzip", o.P === undefined ? [] : ["--password", o.P])]);
+            if (o.l) {
+                c.out("  Length  Name\n--------  ----\n" + files.map((file) => String(file.size).padStart(8) + "  " + file.name).join("\n") + `\n--------  -------\n${String(files.reduce((n, f) => n + f.size, 0)).padStart(8)}  ${files.length} file${files.length === 1 ? "" : "s"}\n`);
+                return 0;
+            }
+            if (o.p) { for (const file of files) c.out(new Uint8Array(await file.arrayBuffer())); return 0; }
+            if (!o.q) c.out(`Archive:  ${rest[0]}\n`);
+            await saveFiles(c, files, o.d === undefined ? "." : o.d, !!o.q);
+            return 0;
+        });
+    }
+    if (has("Untar")) {
+        wrap1("tar", "list or unpack a tar file: tar -tf FILE.tar, tar -xzf FILE.tar.gz -C FOLDER", async (c) => {
+            const args = c.args.slice();
+            if (args[0] && !args[0].startsWith("-")) args[0] = "-" + args[0];
+            const { o, rest } = getopt(args, "xtczjvk", "fC", {});
+            if (o.c) { c.err("tar: this terminal cannot make tar files with this command. Pack one file with: chef tar --filename NAME < FILE > FILE.tar\n"); return 2; }
+            if (!o.x && !o.t) throw new UsageError("use -t to list or -x to unpack, with -f FILE");
+            const data = await dataOf(c, o.f);
+            const packed = o.z || (o.f && /\.t?gz$/i.test(o.f)) || (data[0] === 0x1f && data[1] === 0x8b);
+            const bz = o.j || (o.f && /\.bz2$/i.test(o.f));
+            const steps = (packed ? [step("Gunzip")] : bz ? [step("Bzip2 Decompress")] : []).concat([step("Untar")]);
+            const files = await filesFrom(data, steps);
+            if (o.t) { c.out(files.map((file) => file.name).join("\n") + (files.length ? "\n" : "")); return 0; }
+            await saveFiles(c, files.filter((file) => !rest.length || rest.includes(file.name)), o.C === undefined ? "." : o.C, !o.v);
+            return 0;
+        });
+    }
+    wrap1("zip", "making zip files is done with the Zip operation", (c) => { c.err("zip: pack one file with: chef zip --filename NAME < FILE > FILE.zip\n"); return 2; });
+    if (has("Extract EXIF")) wrap1("exiftool", "show the EXIF data of an image file", async (c) => { if (!c.args.length) throw new UsageError("usage: exiftool FILE"); c.out((await chefText(fs.readFile(c.path(c.args[c.args.length - 1])), [step("Extract EXIF")])).replace(/\n?$/, "\n")); });
+    if (has("Scan for Embedded Files")) wrap1("binwalk", "look for files hidden inside a file: binwalk FILE, -e extracts them", async (c) => {
+        const { o, rest } = getopt(c.args, "eM", "", { extract: "e" });
+        if (!rest.length) throw new UsageError("usage: binwalk [-e] FILE");
+        const data = fs.readFile(c.path(rest[0]));
+        c.out((await chefText(data, [step("Scan for Embedded Files")])).replace(/\n?$/, "\n"));
+        if (o.e && has("Extract Files")) {
+            const dir = "_" + VFS.split(c.path(rest[0]))[1] + ".extracted";
+            const files = await filesFrom(data, [step("Extract Files")]);
+            await saveFiles(c, files, dir, true);
+            c.out(`${files.length} file${files.length === 1 ? "" : "s"} saved in ${dir}\n`);
+        }
+        return 0;
+    });
+    if (has("Analyse hash")) {
+        const hashid = async (c) => { c.out((await chefText(c.args.length ? enc(c.args.join("\n")) : await c.input(), [step("Analyse hash")])).replace(/\n?$/, "\n")); };
+        wrap1("hashid", "say what kind of hash a text can be: hashid HASH", hashid);
+        wrap1("hash-identifier", "say what kind of hash a text can be", hashid);
+    }
+
+    const shortcut = (name, slug) => { if (registry.bySlug.has(slug) && !sh.commands.has(name)) sh.aliases.set(name, slug); };
+    shortcut("b64d", "from-base64"); shortcut("b64e", "to-base64"); shortcut("unhex", "from-hex"); shortcut("tohex", "to-hex");
+    shortcut("urldecode", "url-decode"); shortcut("urlencode", "url-encode"); shortcut("rot", "rot13"); shortcut("caesar", "rot13-brute-force");
+
+    return { bake, chefBytes, chefText, step };
+}
+
+export { quote, wrap };

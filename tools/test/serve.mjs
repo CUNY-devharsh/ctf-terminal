@@ -1,0 +1,35 @@
+/* A small web server for the tests. It serves the built site under
+   /ctf-terminal/, the path GitHub Pages uses. */
+
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { join, extname, normalize } from "node:path";
+
+export const PREFIX = "/ctf-terminal/";
+const TYPES = {
+    ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml", ".wasm": "application/wasm",
+    ".txt": "text/plain; charset=utf-8", ".png": "image/png", ".ico": "image/x-icon", ".ttf": "font/ttf", ".woff2": "font/woff2",
+};
+
+/** Start the server. Gives { base, close }. */
+export async function serve(site) {
+    const server = http.createServer(async (req, res) => {
+        try {
+            let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+            if (!path.startsWith(PREFIX)) { res.writeHead(404).end("not found"); return; }
+            path = normalize(path.slice(PREFIX.length));
+            if (path.startsWith("..")) { res.writeHead(403).end(); return; }
+            if (path === "." || path === "" || path.endsWith("/")) path = join(path, "index.html");
+            const data = await readFile(join(site, path));
+            res.writeHead(200, { "Content-Type": TYPES[extname(path)] || "application/octet-stream", "Cache-Control": "no-store" }).end(data);
+        } catch { res.writeHead(404).end("not found"); }
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return { base: `http://127.0.0.1:${server.address().port}${PREFIX}`, close: () => server.close() };
+}
+
+/** Start Chrome. CHROME_PATH chooses the program, else the installed Chrome is used. */
+export async function launch(chromium) {
+    return chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, channel: process.env.CHROME_PATH ? undefined : "chrome", args: ["--no-sandbox"] });
+}

@@ -43,7 +43,9 @@ jobs:
       - name: Test the shell, the everyday commands and the tools
         run: |
           node tools/test/shell.test.mjs
+          node tools/test/awk.test.mjs
           node tools/test/extra.test.mjs
+          node tools/test/more.test.mjs
           node tools/test/gnu.test.mjs
           node tools/test/manual.test.mjs
       - name: Build the site

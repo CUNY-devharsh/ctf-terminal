@@ -4,6 +4,8 @@
 import { parse, parseWordText, Incomplete, ParseError } from "./shell-parse.js";
 import { concat, toBytes, show, enc, dec } from "./bytes.js";
 import { FsError } from "./vfs.js";
+import { floatBody } from "./awk-format.js";
+import { registerMore } from "./shell-more.js";
 
 export { Incomplete, ParseError };
 
@@ -65,6 +67,18 @@ export class Shell {
         this.interrupted = false;
         this.depth = 0;
         this.aliasGuard = new Set();
+        /* What typeset, local, readonly, integer and float say about a variable: name -> { r, i, F, E, l, u, Z, L, R }. */
+        this.attrs = new Map();
+        /* One entry for each running function or script: the variables it made local, and its trap for EXIT. */
+        this.scopes = [];
+        this.dirStack = [];
+        this.traps = new Map();
+        this.trapNames = new Map();
+        this.inTrap = false;
+        this.lastInt = 0;
+        this.optChar = 0;
+        if (this.fs) this.fs.umask = 0o022;
+        this.exported = new Set(["HOME", "USER", "LOGNAME", "HOSTNAME", "SHELL", "PATH", "TERM", "LANG", "PWD", "OLDPWD"]);
         this.env = {
             HOME: home, USER: user, LOGNAME: user, HOSTNAME: hostname, SHELL: "/usr/bin/zsh",
             PATH: "/usr/local/bin:/usr/bin:/bin", TERM: "xterm-256color", LANG: "en_US.UTF-8",
@@ -93,10 +107,95 @@ export class Shell {
         if (name === "PWD") return this.cwd;
         if (name === "COLUMNS") return String(this.host.cols ? this.host.cols() : 80);
         const value = this.env[name];
-        return value === undefined ? "" : value;
+        if (value === undefined) return name === "OPTIND" ? "1" : "";
+        return value;
     }
 
-    setVar(name, value) { this.env[name] = String(value); }
+    /** Set a variable. What typeset said about it decides how the value is kept: readonly, integer, float, case, width. */
+    setVar(name, value) {
+        const attr = this.attrs.get(name);
+        if (!attr) {
+            /* A decimal number from arithmetic is kept with ten digits after the point, as zsh keeps it. */
+            this.env[name] = typeof value === "number" ? this.shape({ F: 10 }, value) : String(value);
+            return;
+        }
+        if (attr.r) throw new Error(`read-only variable: ${name}`);
+        this.env[name] = this.shape(attr, value);
+        /* a variable that changes the look of its text keeps the text as it was given, for typeset -p */
+        if (attr.i === undefined && attr.F === undefined && attr.E === undefined && (attr.l || attr.u || attr.Z !== undefined || attr.L !== undefined || attr.R !== undefined)) attr.raw = typeof value === "number" ? this.numText(value) : String(value);
+    }
+
+    /** NAME+=VALUE: a number variable adds, any other puts the text at its end. */
+    added(name, value) {
+        const attr = this.attrs.get(name);
+        if (attr && (attr.i !== undefined || attr.F !== undefined || attr.E !== undefined)) return this.arith(`(${name}) + (${value.trim() === "" ? "0" : value})`);
+        return (attr && attr.raw !== undefined ? attr.raw : this.getVar(name === "OPTIND" && this.env.OPTIND === undefined ? "" : name)) + value;
+    }
+
+    /** The text a variable with these attributes keeps for a value. */
+    shape(attr, value) {
+        if (attr.i !== undefined || attr.F !== undefined || attr.E !== undefined) {
+            let v = typeof value === "string" ? (value.trim() === "" ? 0n : this.arith(value)) : value;
+            if (attr.i !== undefined) {
+                if (typeof v === "number") { if (!Number.isFinite(v)) throw new Error("bad math expression: the value is not a whole number"); v = BigInt(Math.trunc(v)); }
+                if (attr.i === 10) return String(v);
+                return (v < 0n ? "-" : "") + attr.i + "#" + (v < 0n ? -v : v).toString(attr.i).toUpperCase();
+            }
+            const x = typeof v === "number" ? v : Number(v);
+            if (!Number.isFinite(x)) return x !== x ? "NaN" : x > 0 ? "Inf" : "-Inf";
+            const sign = x < 0 || Object.is(x, -0) ? "-" : "";
+            return attr.F !== undefined ? sign + floatBody(Math.abs(x), "f", attr.F, false, false) : sign + floatBody(Math.abs(x), "e", Math.max(attr.E - 1, 0), false, false);
+        }
+        let text = typeof value === "number" ? this.numText(value) : String(value);
+        if (attr.l) text = text.toLowerCase();
+        if (attr.u) text = text.toUpperCase();
+        if (attr.Z !== undefined) text = /^-?\d/.test(text) && text.startsWith("-") ? "-" + text.slice(1).padStart(attr.Z - 1, "0").slice(-(attr.Z - 1)) : text.padStart(attr.Z, "0").slice(-attr.Z);
+        if (attr.L !== undefined) text = text.padEnd(attr.L).slice(0, attr.L);
+        if (attr.R !== undefined) text = text.padStart(attr.R).slice(-attr.R);
+        return text;
+    }
+
+    /** A number as $(( )) shows it. Decimal numbers get up to 17 digits and always a point: 6. and 0.5 */
+    numText(v) {
+        if (typeof v !== "number") return String(v);
+        if (!Number.isFinite(v)) return v !== v ? "NaN" : v > 0 ? "Inf" : "-Inf";
+        const text = (v < 0 || Object.is(v, -0) ? "-" : "") + floatBody(Math.abs(v), "g", 17, false, false);
+        return /[.e]/.test(text) ? text : text + ".";
+    }
+
+    /** The scope of the running function, where local variables are kept, or null at the top. */
+    functionScope() {
+        for (let k = this.scopes.length - 1; k >= 0; k--) if (this.scopes[k].fn) return this.scopes[k];
+        return null;
+    }
+
+    /** Make a variable local to the running function: its old value and attributes come back when the function ends. */
+    makeLocal(name) {
+        const scope = this.functionScope();
+        if (!scope || scope.vars.has(name)) return !!scope;
+        scope.vars.set(name, { value: this.env[name], attr: this.attrs.get(name), exported: this.exported.has(name) });
+        delete this.env[name];
+        this.attrs.delete(name);
+        return true;
+    }
+
+    leaveScope(scope) {
+        for (const [name, old] of scope.vars) {
+            if (old.value === undefined) delete this.env[name]; else this.env[name] = old.value;
+            if (old.attr) this.attrs.set(name, old.attr); else this.attrs.delete(name);
+            if (old.exported) this.exported.add(name); else this.exported.delete(name);
+        }
+    }
+
+    /** Run the commands of a trap. The exit status of the shell stays what it was. */
+    async runAction(action, io) {
+        if (action === null || action === undefined || action === "") return;
+        const saved = this.status, was = this.inTrap;
+        this.inTrap = true;
+        try { await this.execList(parse(action), io); }
+        catch (e) { if (!(e instanceof ReturnSignal)) throw e; }
+        finally { this.inTrap = was; this.status = saved; }
+    }
 
     /* ---------------------------------------------------------- running */
 
@@ -114,7 +213,11 @@ export class Shell {
         try {
             await this.execList(tree, io);
         } catch (e) {
-            if (e instanceof ExitSignal) { this.status = e.code; if (this.host.onExit) this.host.onExit(e.code); }
+            if (e instanceof ExitSignal) {
+                this.status = e.code;
+                if (this.traps.has("EXIT")) { const action = this.traps.get("EXIT"); this.traps.delete("EXIT"); try { await this.runAction(action, io); } catch (inner) { /* the shell is being left anyway */ } this.status = e.code; }
+                if (this.host.onExit) this.host.onExit(e.code);
+            }
             else if (e instanceof Interrupt) this.status = 130;
             else if (e instanceof ReturnSignal) this.status = e.code;
             else if (e instanceof LoopSignal) { /* break outside a loop */ }
@@ -124,15 +227,38 @@ export class Shell {
         return this.status;
     }
 
-    async execList(list, io) {
+    /** Run a list of commands. A list that is the test of if, while or until does not set off the trap for errors. */
+    async execList(list, io, isTest = false) {
         let status = 0;
         for (const item of list.items) {
             this.check();
-            status = await this.execPipeline(item.first, io);
-            for (const next of item.rest) {
-                if (next.op === "&&" ? status === 0 : status !== 0) status = await this.execPipeline(next.pipeline, io);
+            if (!this.traps.size || this.inTrap) { status = await this.execAndOr(item, io); continue; }
+            if (this.traps.has("DEBUG")) await this.runAction(this.traps.get("DEBUG"), io);
+            try { status = await this.execAndOr(item, io); }
+            catch (e) {
+                /* Ctrl+C with a trap for INT: the command stops, the trap runs, the list goes on. Ctrl+C twice within a second always stops. */
+                if (!(e instanceof Interrupt) || !this.traps.has("INT") || Date.now() - this.lastInt < 1000) throw e;
+                this.interrupted = false;
+                this.lastInt = Date.now();
+                this.status = status = 130;
+                await this.runAction(this.traps.get("INT"), io);
+                continue;
             }
+            if (status !== 0 && !isTest && !this.errExempt && this.traps.has("ZERR")) await this.runAction(this.traps.get("ZERR"), io);
         }
+        return status;
+    }
+
+    async execAndOr(item, io) {
+        let status = await this.execPipeline(item.first, io), last = item.first;
+        for (const next of item.rest) {
+            if (next.op === "&&" ? status === 0 : status !== 0) { status = await this.execPipeline(next.pipeline, io); last = next.pipeline; }
+        }
+        /* No trap for errors when the failure is not the end of the a && b || c chain, when ! turned it round,
+           or when it comes out of { } if for while case, whose own commands have set the trap off already. */
+        const final = item.rest.length ? item.rest[item.rest.length - 1].pipeline : item.first;
+        const only = last.cmds.length === 1 ? last.cmds[0] : null;
+        this.errExempt = last !== final || last.negate || (only !== null && (only.type === "if" || only.type === "for" || only.type === "cfor" || only.type === "while" || only.type === "case" || (only.type === "group" && !only.subshell)));
         return status;
     }
 
@@ -165,8 +291,8 @@ export class Shell {
     async prepare(node, io) {
         const prep = { node, assigns: [], argv: [], redirs: [] };
         try {
-            for (const assign of node.assigns) prep.assigns.push({ name: assign.name, value: await this.expandJoin(assign.parts, io) });
-            for (const word of node.words) prep.argv.push(...await this.expandWord(word, io));
+            for (const assign of node.assigns) prep.assigns.push({ name: assign.name, add: assign.add, value: await this.expandJoin(assign.parts, io) });
+            for (const word of node.words) for (const field of await this.expandWord(word, io)) prep.argv.push(field);
             for (const redir of node.redirs) prep.redirs.push(await this.resolveRedir(redir, io));
         } catch (e) {
             if (e instanceof Interrupt || e instanceof ExitSignal || e instanceof ReturnSignal || e instanceof LoopSignal) throw e;
@@ -217,7 +343,7 @@ export class Shell {
             try { return await this.execList(parse(source), opened.io); } finally { this.aliasGuard.delete(name); await opened.finish(); }
         }
         if (!prep.argv.length) {
-            for (const assign of prep.assigns) this.setVar(assign.name, assign.value);
+            for (const assign of prep.assigns) this.setVar(assign.name, assign.add ? this.added(assign.name, assign.value) : assign.value);
             const opened = await this.applyRedirs(prep.redirs, io);
             if (opened.fail) { io.err.write(opened.fail); return 1; }
             await opened.finish();
@@ -226,7 +352,7 @@ export class Shell {
         const opened = await this.applyRedirs(prep.redirs, io);
         if (opened.fail) { io.err.write(opened.fail); return 1; }
         const saved = prep.assigns.map((assign) => [assign.name, this.env[assign.name]]);
-        for (const assign of prep.assigns) this.env[assign.name] = assign.value;
+        for (const assign of prep.assigns) this.env[assign.name] = assign.add ? (this.env[assign.name] || "") + assign.value : assign.value;
         try {
             return await this.invoke(prep.argv, opened.io);
         } finally {
@@ -296,11 +422,26 @@ export class Shell {
     async callFunction(name, args, io) {
         if (this.depth > 100) { io.err.write(`zsh: ${name}: too many nested calls\n`); return 1; }
         const saved = this.params;
+        const scope = { fn: true, vars: new Map(), exitTrap: null };
+        /* getopts starts again in each function, and goes on where it was after it */
+        const options = { ind: this.env.OPTIND, char: this.optChar };
+        delete this.env.OPTIND;
+        this.optChar = 0;
         this.params = args;
         this.depth++;
-        try { return await this.execList(this.functions.get(name), io); }
-        catch (e) { if (e instanceof ReturnSignal) return e.code; throw e; }
-        finally { this.params = saved; this.depth--; }
+        this.scopes.push(scope);
+        try {
+            try { return await this.execList(this.functions.get(name), io); }
+            catch (e) { if (e instanceof ReturnSignal) return e.code; throw e; }
+            finally { if (scope.exitTrap !== null) { const action = scope.exitTrap; scope.exitTrap = null; await this.runAction(action, io); } }
+        } finally {
+            this.scopes.pop();
+            this.leaveScope(scope);
+            if (options.ind === undefined) delete this.env.OPTIND; else this.env.OPTIND = options.ind;
+            this.optChar = options.char;
+            this.params = saved;
+            this.depth--;
+        }
     }
 
     async execFile(path, args, io) {
@@ -319,17 +460,22 @@ export class Shell {
     async runScript(text, args, io, inShell = false) {
         if (this.depth > 100) { io.err.write("zsh: too many nested scripts\n"); return 1; }
         const saved = this.params;
+        const scope = { fn: false, vars: new Map(), exitTrap: null };
         this.params = args;
         this.depth++;
-        try { return await this.execList(parse(text), io); }
-        catch (e) {
-            if (e instanceof ExitSignal && !inShell) return e.code;
-            if (e instanceof ReturnSignal) return e.code;
-            if (e instanceof Incomplete) { io.err.write("zsh: unexpected end of script\n"); return 1; }
-            if (e instanceof ParseError) { io.err.write(`zsh: ${e.message}\n`); return 1; }
-            throw e;
+        this.scopes.push(scope);
+        try {
+            try { return await this.execList(parse(text), io); }
+            catch (e) {
+                if (e instanceof ExitSignal && !inShell) return e.code;
+                if (e instanceof ReturnSignal) return e.code;
+                if (e instanceof Incomplete) { io.err.write("zsh: unexpected end of script\n"); return 1; }
+                if (e instanceof ParseError) { io.err.write(`zsh: ${e.message}\n`); return 1; }
+                throw e;
+            }
+            finally { if (scope.exitTrap !== null) { const action = scope.exitTrap; scope.exitTrap = null; await this.runAction(action, io); } }
         }
-        finally { this.params = saved; this.depth--; }
+        finally { this.scopes.pop(); this.params = saved; this.depth--; }
     }
 
     async runCompound(node, io) {
@@ -351,13 +497,13 @@ export class Shell {
                 }
                 case "if": {
                     for (const clause of node.clauses) {
-                        if (await this.execList(clause.cond, inner) === 0) return await this.execList(clause.body, inner);
+                        if (await this.execList(clause.cond, inner, true) === 0) return await this.execList(clause.body, inner);
                     }
                     return node.orElse ? await this.execList(node.orElse, inner) : 0;
                 }
                 case "for": {
                     let items = this.params;
-                    if (node.items) { items = []; for (const word of node.items) items.push(...await this.expandWord(word, inner)); }
+                    if (node.items) { items = []; for (const word of node.items) for (const field of await this.expandWord(word, inner)) items.push(field); }
                     return await this.loop(inner, async (round) => {
                         if (round >= items.length) return false;
                         this.setVar(node.name, items[round]);
@@ -365,7 +511,36 @@ export class Shell {
                     }, node.body);
                 }
                 case "while":
-                    return await this.loop(inner, async () => (await this.execList(node.cond, inner) === 0) !== node.until, node.body);
+                    return await this.loop(inner, async () => (await this.execList(node.cond, inner, true) === 0) !== node.until, node.body);
+                case "arith": {
+                    const value = await this.mathOrNull(node.src, inner);
+                    return value === null ? 2 : isZero(value) ? 1 : 0;
+                }
+                case "cfor": {
+                    if (node.init.trim() && await this.mathOrNull(node.init, inner) === null) return 2;
+                    let failed = false;
+                    const status = await this.loop(inner, async (round) => {
+                        if (round > 0 && node.step.trim() && await this.mathOrNull(node.step, inner) === null) { failed = true; return false; }
+                        if (!node.cond.trim()) return true;
+                        const value = await this.mathOrNull(node.cond, inner);
+                        if (value === null) { failed = true; return false; }
+                        return !isZero(value);
+                    }, node.body);
+                    return failed ? 2 : status;
+                }
+                case "case": {
+                    const subject = await this.expandJoin(node.word, inner);
+                    let status = 0, falling = false;
+                    for (const clause of node.clauses) {
+                        let hit = falling;
+                        for (let k = 0; !hit && k < clause.patterns.length; k++) hit = (await this.casePattern(clause.patterns[k], inner)).test(subject);
+                        if (!hit) continue;
+                        status = await this.execList(clause.body, inner);
+                        if (clause.end === ";;") break;
+                        falling = clause.end === ";&";
+                    }
+                    return status;
+                }
                 default: return 0;
             }
         } finally { await opened.finish(); }
@@ -500,9 +675,47 @@ export class Shell {
             else if (part.k === "dq") out += await this.expandJoin(part.parts, io);
             else if (part.k === "var") out += await this.varValue(part, io);
             else if (part.k === "cmd") out += await this.capture(part.src, io);
-            else if (part.k === "arith") out += String(await this.math(part.src, io));
+            else if (part.k === "arith") out += this.numText(await this.math(part.src, io));
         }
         return out;
+    }
+
+    /** Arithmetic that is a command of its own, (( )): a mistake in it is reported and the commands after it still run. */
+    async mathOrNull(source, io) {
+        try { return await this.math(source, io); }
+        catch (e) {
+            if (!(e instanceof Error) || !/^(bad math expression|division by zero)/.test(e.message)) throw e;
+            io.err.write(`zsh: ${e.message}\n`);
+            return null;
+        }
+    }
+
+    /** A pattern of case as a test for the whole word: * ? [abc] [!abc] [[:digit:]]. Quoted parts and values of variables stand for themselves. */
+    async casePattern(parts, io) {
+        const CLASS = { alpha: "a-zA-Z", digit: "0-9", alnum: "a-zA-Z0-9", upper: "A-Z", lower: "a-z", space: "\\s", blank: " \\t", xdigit: "0-9A-Fa-f", punct: "!-\\/:-@\\[-`{-~" };
+        let source = "";
+        for (const part of parts) {
+            if (part.k !== "lit") { source += escapeRegex(await this.expandJoin([part], io)); continue; }
+            const text = part.v;
+            for (let i = 0; i < text.length; i++) {
+                const c = text[i];
+                if (c === "*") source += ".*";
+                else if (c === "?") source += ".";
+                else if (c === "[") {
+                    let end = i + 1;
+                    if (text[end] === "!" || text[end] === "^") end++;
+                    if (text[end] === "]") end++;
+                    while (end < text.length && text[end] !== "]") end = text.startsWith("[:", end) && text.indexOf(":]", end) > 0 ? text.indexOf(":]", end) + 2 : end + 1;
+                    if (end >= text.length) { source += "\\["; continue; }
+                    let set = text.slice(i + 1, end), not = "";
+                    if (set[0] === "!" || set[0] === "^") { not = "^"; set = set.slice(1); }
+                    set = set.replace(/\[:([a-z]+):\]|[\\\]\[^]/g, (m, name) => (name ? CLASS[name] || "" : "\\" + m));
+                    source += "[" + not + set + "]";
+                    i = end;
+                } else source += escapeRegex(c);
+            }
+        }
+        return new RegExp("^(?:" + source + ")$", "s");
     }
 
     /** $(( )) after the $VAR and $(command) inside it are filled in. */
@@ -518,7 +731,7 @@ export class Shell {
     /** A word as the list of arguments it becomes. */
     async expandWord(parts, io) {
         const out = [];
-        for (const variant of braceExpand(parts)) out.push(...await this.expandFields(variant, io));
+        for (const variant of braceExpand(parts)) for (const field of await this.expandFields(variant, io)) out.push(field);
         return out;
     }
 
@@ -549,7 +762,7 @@ export class Shell {
             else if (part.k === "q") push(part.v, false);
             else if (part.k === "var") { if (part.name === "@" || part.name === "*") many(this.params, false); else split(await this.varValue(part, io)); }
             else if (part.k === "cmd") split(await this.capture(part.src, io));
-            else if (part.k === "arith") push(String(await this.math(part.src, io)), false);
+            else if (part.k === "arith") push(this.numText(await this.math(part.src, io)), false);
             else if (part.k === "dq") {
                 if (part.parts.length === 1 && part.parts[0].k === "var" && part.parts[0].name === "@") { many(this.params, true); continue; }
                 let text = "";
@@ -557,7 +770,7 @@ export class Shell {
                     if (inner.k === "q") text += inner.v;
                     else if (inner.k === "var") text += await this.varValue(inner, io);
                     else if (inner.k === "cmd") text += await this.capture(inner.src, io);
-                    else if (inner.k === "arith") text += String(await this.math(inner.src, io));
+                    else if (inner.k === "arith") text += this.numText(await this.math(inner.src, io));
                 }
                 push(text, false);
             }
@@ -566,7 +779,7 @@ export class Shell {
         for (const field of fields) {
             if (!field.length) continue;
             const matches = this.glob(field);
-            if (matches) out.push(...matches); else out.push(field.map((seg) => seg.v).join(""));
+            if (matches) { for (const match of matches) out.push(match); } else out.push(field.map((seg) => seg.v).join(""));
         }
         return out;
     }
@@ -606,58 +819,93 @@ export class Shell {
 
     /* -------------------------------------------------------- arithmetic */
 
-    /** $(( ... )) with whole numbers of any size. */
-    arith(source) {
+    /**
+     * $(( ... )). Whole numbers have any size. A number with a point or an exponent is a decimal number, and
+     * so is the result of anything that touches one, as in zsh: 7 / 2 is 3 and 7 / 2. is 3.5.
+     * The operators bind as they do in zsh, which is not always as in C: << >> first, then & ^ |, then **,
+     * then * / %, + -, the comparisons, && and ||. 010 is ten, as in zsh; 8#10 is eight.
+     * The value is a BigInt or a number.
+     */
+    arith(source, depth = 0) {
         const tokens = [];
-        const re = /\s*(?:(0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|\$?\{?([A-Za-z_][A-Za-z0-9_]*)\}?|(\*\*=?|<<=?|>>=?|<=|>=|==|!=|&&|\|\||\+\+|--|[-+*/%&|^]=|[-+*/%()<>&|^~!?:,=]))/y;
+        const re = /\s*(?:(\d+#[0-9a-zA-Z]+|0[xX][0-9a-fA-F]+|0[bB][01]+|(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+|\d+)|\$?\{?([A-Za-z_][A-Za-z0-9_]*)\}?|(\*\*=?|<<=?|>>=?|<=|>=|==|!=|&&=?|\|\|=?|\^\^=?|\+\+|--|[-+*/%&|^]=|[-+*/%()<>&|^~!?:,=]))/y;
+        const based = (text) => {
+            const [base, digits] = text.split("#");
+            const b = Number(base);
+            if (!(b >= 2 && b <= 36)) throw new Error(`bad math expression: invalid base: ${base}`);
+            let v = 0n;
+            for (const ch of digits.toLowerCase()) {
+                const d = parseInt(ch, 36);
+                if (!(d < b)) throw new Error(`bad math expression: ${text} is not a number in base ${b}`);
+                v = v * BigInt(b) + BigInt(d);
+            }
+            return v;
+        };
         let at = 0;
         while (at < source.length) {
             re.lastIndex = at;
             const m = re.exec(source);
             if (!m) { if (/^\s*$/.test(source.slice(at))) break; throw new Error(`bad math expression: ${source.trim()}`); }
             at = re.lastIndex;
-            if (m[1] !== undefined) tokens.push({ t: "num", v: /^0[0-7]+$/.test(m[1]) ? BigInt("0o" + m[1].slice(1)) : BigInt(m[1]) });
-            else if (m[2] !== undefined) tokens.push({ t: "name", v: m[2] });
+            if (m[1] !== undefined) {
+                const t = m[1];
+                tokens.push({ t: "num", v: t.includes("#") ? based(t) : /^0[xXbB]/.test(t) ? BigInt(t) : /[.eE]/.test(t) ? Number(t) : BigInt(t) });
+            } else if (m[2] !== undefined) tokens.push({ t: "name", v: m[2] });
             else tokens.push({ t: "op", v: m[3] });
         }
         let i = 0;
+        /* above zero inside a part that is not to happen: the right side of 0 && x, the other branch of a ? b : c */
+        let dead = 0;
         const sh = this;
+        const set = (name, value) => { if (!dead) sh.setVar(name, value); };
         const peek = () => tokens[i];
         const isOp = (v) => tokens[i] && tokens[i].t === "op" && tokens[i].v === v;
+        /* The number a variable holds. Text that is not a number is read as an expression, so that x=y+1 works for an integer x. */
         const numOf = (name) => {
+            if (dead) return 0n;
             const text = sh.getVar(name).trim();
             if (text === "") return 0n;
-            try { return BigInt(text); } catch { throw new Error(`bad math expression: ${name} is not a number`); }
+            if (/^[-+]?\d+$/.test(text)) return BigInt(text);
+            if (/^[-+]?(?:\d+\.\d*|\.\d+|\d+(?=[eE]))(?:[eE][-+]?\d+)?$/.test(text)) return Number(text);
+            if (depth > 20) throw new Error(`bad math expression: ${name} is not a number`);
+            try { return sh.arith(text, depth + 1); } catch { throw new Error(`bad math expression: ${name} is not a number`); }
         };
         const bool = (b) => (b ? 1n : 0n);
+        const zero = (v) => (typeof v === "number" ? v === 0 : v === 0n);
+        const F = (v) => (typeof v === "number" ? v : Number(v));
+        const I = (v) => { if (typeof v === "bigint") return v; if (!Number.isFinite(v)) throw new Error("bad math expression: the number is not whole"); return BigInt(Math.trunc(v)); };
+        /* An operation on two whole numbers, or on two decimal numbers when one of them is decimal. */
+        const both = (whole, decimal) => (a, b) => (typeof a === "number" || typeof b === "number" ? decimal(F(a), F(b)) : whole(a, b));
+        const divide = (a, b) => { if (b === 0n) { if (dead) return 0n; throw new Error("division by zero"); } return a / b; };
+        const remain = (a, b) => { if (b === 0n) { if (dead) return 0n; throw new Error("division by zero"); } return a % b; };
         const BIN = {
-            "||": [3, (a, b) => bool(a !== 0n || b !== 0n)], "&&": [4, (a, b) => bool(a !== 0n && b !== 0n)],
-            "|": [5, (a, b) => a | b], "^": [6, (a, b) => a ^ b], "&": [7, (a, b) => a & b],
-            "==": [8, (a, b) => bool(a === b)], "!=": [8, (a, b) => bool(a !== b)],
-            "<": [9, (a, b) => bool(a < b)], "<=": [9, (a, b) => bool(a <= b)], ">": [9, (a, b) => bool(a > b)], ">=": [9, (a, b) => bool(a >= b)],
-            "<<": [10, (a, b) => a << b], ">>": [10, (a, b) => a >> b],
-            "+": [11, (a, b) => a + b], "-": [11, (a, b) => a - b],
-            "*": [12, (a, b) => a * b],
-            "/": [12, (a, b) => { if (b === 0n) throw new Error("division by zero"); return a / b; }],
-            "%": [12, (a, b) => { if (b === 0n) throw new Error("division by zero"); return a % b; }],
-            "**": [13, (a, b) => { if (b < 0n) throw new Error("negative exponent"); return a ** b; }],
+            "||": [3, (a, b) => bool(!zero(a) || !zero(b))], "^^": [3, (a, b) => bool(zero(a) !== zero(b))], "&&": [4, (a, b) => bool(!zero(a) && !zero(b))],
+            "==": [5, both((a, b) => bool(a === b), (a, b) => bool(a === b))], "!=": [5, both((a, b) => bool(a !== b), (a, b) => bool(a !== b))],
+            "<": [6, both((a, b) => bool(a < b), (a, b) => bool(a < b))], "<=": [6, both((a, b) => bool(a <= b), (a, b) => bool(a <= b))],
+            ">": [6, both((a, b) => bool(a > b), (a, b) => bool(a > b))], ">=": [6, both((a, b) => bool(a >= b), (a, b) => bool(a >= b))],
+            "+": [7, both((a, b) => a + b, (a, b) => a + b)], "-": [7, both((a, b) => a - b, (a, b) => a - b)],
+            "*": [8, both((a, b) => a * b, (a, b) => a * b)], "/": [8, both(divide, (a, b) => a / b)], "%": [8, both(remain, (a, b) => a % b)],
+            "**": [9, (a, b) => (typeof a === "number" || typeof b === "number" || b < 0n ? Math.pow(F(a), F(b)) : a ** b)],
+            "|": [10, (a, b) => I(a) | I(b)], "^": [11, (a, b) => I(a) ^ I(b)], "&": [12, (a, b) => I(a) & I(b)],
+            "<<": [13, (a, b) => I(a) << I(b)], ">>": [13, (a, b) => I(a) >> I(b)],
         };
+        const add = BIN["+"][1];
         function primary() {
             const tok = tokens[i++];
             if (!tok) throw new Error("bad math expression: operand expected");
             if (tok.t === "num") return tok.v;
             if (tok.t === "name") {
-                if (isOp("++") || isOp("--")) { const old = numOf(tok.v); sh.setVar(tok.v, old + (tokens[i++].v === "++" ? 1n : -1n)); return old; }
+                if (isOp("++") || isOp("--")) { const old = numOf(tok.v); set(tok.v, add(old, tokens[i++].v === "++" ? 1n : -1n)); return old; }
                 return numOf(tok.v);
             }
             if (tok.v === "(") { const v = comma(); if (!isOp(")")) throw new Error("bad math expression: ')' expected"); i++; return v; }
             if (tok.v === "-") return -unary();
             if (tok.v === "+") return unary();
-            if (tok.v === "!") return bool(unary() === 0n);
-            if (tok.v === "~") return ~unary();
+            if (tok.v === "!") return bool(zero(unary()));
+            if (tok.v === "~") return ~I(unary());
             if ((tok.v === "++" || tok.v === "--") && peek() && peek().t === "name") {
-                const name = tokens[i++].v, v = numOf(name) + (tok.v === "++" ? 1n : -1n);
-                sh.setVar(name, v);
+                const name = tokens[i++].v, v = add(numOf(name), tok.v === "++" ? 1n : -1n);
+                set(name, v);
                 return v;
             }
             throw new Error(`bad math expression: unexpected ${tok.v}`);
@@ -670,27 +918,38 @@ export class Shell {
                 if (!tok || tok.t !== "op" || !BIN[tok.v] || BIN[tok.v][0] < min) return left;
                 const [prec, fn] = BIN[tok.v];
                 i++;
-                left = fn(left, binary(tok.v === "**" ? prec : prec + 1));
+                /* 0 && x and 1 || x do not work out x */
+                const skip = (tok.v === "&&" && zero(left)) || (tok.v === "||" && !zero(left));
+                if (skip) dead++;
+                let right;
+                try { right = binary(tok.v === "**" ? prec : prec + 1); } finally { if (skip) dead--; }
+                left = fn(left, right);
             }
         }
         function ternary() {
             const cond = binary(3);
             if (!isOp("?")) return cond;
             i++;
-            const yes = assign();
+            const pick = !zero(cond);
+            if (!pick) dead++;
+            let yes, no;
+            try { yes = assign(); } finally { if (!pick) dead--; }
             if (!isOp(":")) throw new Error("bad math expression: ':' expected");
             i++;
-            const no = assign();
-            return cond !== 0n ? yes : no;
+            if (pick) dead++;
+            try { no = assign(); } finally { if (pick) dead--; }
+            return pick ? yes : no;
         }
         function assign() {
             const tok = peek(), next = tokens[i + 1];
-            if (tok && tok.t === "name" && next && next.t === "op" && /^(\*\*|<<|>>|[-+*/%&|^])?=$/.test(next.v)) {
+            if (tok && tok.t === "name" && next && next.t === "op" && /^(\*\*|<<|>>|&&|\|\||\^\^|[-+*/%&|^])?=$/.test(next.v)) {
                 i += 2;
                 const right = assign();
                 const value = next.v === "=" ? right : BIN[next.v.slice(0, -1)][1](numOf(tok.v), right);
-                sh.setVar(tok.v, value);
-                return value;
+                set(tok.v, value);
+                /* the value of x = 7 / 2. is what x now holds: an integer variable cuts it to 3 */
+                const attr = sh.attrs.get(tok.v);
+                return attr && attr.i !== undefined && typeof value === "number" && !dead ? I(value) : value;
             }
             return ternary();
         }
@@ -701,6 +960,8 @@ export class Shell {
         return value;
     }
 }
+
+const isZero = (value) => (typeof value === "number" ? value === 0 : value === 0n);
 
 function globToRegex(marked, greedy) {
     let out = "";
@@ -765,6 +1026,7 @@ function braceExpand(parts) {
 /* ---------------------------------------------- commands that need the shell */
 
 function registerBuiltins(sh) {
+    registerMore(sh, { ExitSignal, parse, quote });
     const add = (name, summary, run) => sh.register(name, run, { summary, group: "shell" });
 
     add("cd", "change the current folder", (c) => {
@@ -777,17 +1039,29 @@ function registerBuiltins(sh) {
         sh.env.OLDPWD = sh.cwd;
         sh.cwd = abs;
         sh.env.PWD = abs;
-        if (back) c.out(abs + "\n");
+        /* cd - says where it went, when a person is looking */
+        if (back && c.tty) c.out((abs === sh.env.HOME || abs.startsWith(sh.env.HOME + "/") ? "~" + abs.slice(sh.env.HOME.length) : abs) + "\n");
         return 0;
     });
     add("pwd", "print the current folder", (c) => { c.out(sh.cwd + "\n"); });
     add("export", "set a variable", (c) => {
         if (!c.args.length) { for (const name of Object.keys(sh.env).sort()) c.out(`${name}=${quote(sh.env[name])}\n`); return 0; }
-        for (const arg of c.args) { const at = arg.indexOf("="); if (at > 0) sh.setVar(arg.slice(0, at), arg.slice(at + 1)); }
+        for (const arg of c.args) {
+            const at = arg.indexOf("=");
+            if (at > 0) { sh.setVar(arg.slice(0, at), arg.slice(at + 1)); sh.exported.add(arg.slice(0, at)); }
+            else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(arg)) sh.exported.add(arg);
+        }
         return 0;
     });
     add("unset", "remove a variable or a function", (c) => {
-        for (const arg of c.args) { if (arg === "-f" || arg === "-v") continue; delete sh.env[arg]; sh.functions.delete(arg); }
+        for (const arg of c.args) {
+            if (arg === "-f" || arg === "-v") continue;
+            if (sh.attrs.has(arg) && sh.attrs.get(arg).r) throw new Error(`read-only variable: ${arg}`);
+            delete sh.env[arg];
+            sh.attrs.delete(arg);
+            sh.exported.delete(arg);
+            sh.functions.delete(arg);
+        }
     });
     add("set", "list variables, or set the script arguments with set -- a b c", (c) => {
         if (!c.args.length) { for (const name of Object.keys(sh.env).sort()) c.out(`${name}=${quote(sh.env[name])}\n`); return 0; }

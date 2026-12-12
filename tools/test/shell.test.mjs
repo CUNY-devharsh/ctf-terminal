@@ -310,5 +310,91 @@ for (const [source, want] of cases) {
     delete lsh.host.cols;
 }
 
+/* More of zsh: typeset and its family, let, (( )), case, getopts, print, the folder stack, whence, trap, umask.
+   What these print is compared with zsh itself in gnu.test.mjs (group zsh). Here: the messages, the screen, the traps. */
+{
+    const z = (source) => run(fresh(), source);
+    const all = async (source) => { const r = await z(source); return [r.status, r.out, r.err]; };
+    check("a read-only variable stops the line", await all("readonly r=1; r=2; echo not-run"), [1, "", "zsh: read-only variable: r\n"]);
+    check("a read-only variable cannot be removed or made again", await all("readonly r=1; unset r"), [1, "", "zsh: read-only variable: r\n"]);
+    check("typeset: a wrong option", await all("typeset -q x"), [1, "", "typeset: bad option: -q\nTry 'typeset --help' for the options.\n"]);
+    check("typeset -p of nothing", await all("typeset -p nosuch"), [1, "", "typeset: no such variable: nosuch\n"]);
+    check("typeset: a name that is none", await all("typeset 1x=2"), [1, "", "typeset: not an identifier: 1x\n"]);
+    check("typeset -i lists the whole numbers", (await z("integer a=1 b=2; x=5; typeset -i")).out, "a=1\nb=2\n");
+    check("typeset: arrays are not here", (await z("typeset -a list")).err, "typeset: arrays are not part of this shell. A variable holds one text.\n");
+    check("the kind of a variable comes back after a function", (await z("integer n=5; f() { local n=text; echo $n; }; f; n=n+1; echo $n")).out, "text\n6\n");
+    check("a local variable hides a read-only one only inside", await all("f() { local r=2; echo $r; }; f; readonly r=1; f"), [1, "2\n", "zsh: read-only variable: r\n"]);
+    check("let without an argument", await all("let"), [1, "", "let: not enough arguments\n"]);
+    check("let with a mistake goes on", await all("let '1 +'; echo next"), [0, "next\n", "zsh: bad math expression: operand expected\n"]);
+    check("(( )) with a mistake has status 2 and goes on", await all("(( 1 + )); echo $?"), [0, "2\n", "zsh: bad math expression: operand expected\n"]);
+    check("$(( )) with a mistake fails its command", await all("echo $(( 1 / 0 )); echo \"next $?\""), [0, "next 1\n", "zsh: division by zero\n"]);
+    check("arithmetic: a letter is no number", (await z("echo $(( 12ab ))")).err, "zsh: bad math expression: unexpected ab\n");
+    check("getopts: the messages", (await z("f() { while getopts 'ab:' o; do :; done; }; f -x; f -b")).err, "zsh: bad option: -x\nzsh: argument expected after -b option\n");
+    check("getopts: too few arguments", await all("getopts ab"), [1, "", "getopts: not enough arguments\n"]);
+    check("getopts starts again when OPTIND is set", (await z("set -- -a -b; getopts ab o; getopts ab o; echo $o $OPTIND; OPTIND=1; getopts ab o; echo $o")).out, "b 2\na\n");
+    check("print: a wrong option", await all("print -q"), [1, "", "print: bad option: -q\nTry 'print --help' for the options.\n"]);
+    check("print: an output that is not there", await all("print -u3 x"), [1, "", "print: bad file number: 3\n"]);
+    check("print -u2 writes to the messages", await all("print -u2 note"), [0, "", "note\n"]);
+    check("print -s puts a line into the history", (await z("print -s 'echo from print'; history | tail -1")).out.trim().endsWith("echo from print"), true);
+    check("popd with nothing remembered", await all("popd"), [1, "", "popd: directory stack empty\n"]);
+    check("pushd to a folder that is not there", await all("pushd /nosuch"), [1, "", "pushd: no such file or directory: /nosuch\n"]);
+    check("pushd +N beyond the list", await all("pushd /tmp; pushd +7"), [1, "", "pushd: no such entry in dir stack\n"]);
+    check("dirs: a wrong option", (await z("dirs -x")).err, "dirs: bad option: -x\nTry 'dirs --help' for the options.\n");
+    check("unfunction of nothing", await all("unfunction nosuch"), [1, "", "unfunction: no such hash table element: nosuch\n"]);
+    check("builtin with a command that is not of the shell", await all("builtin ls"), [1, "", "zsh: no such builtin: ls\n"]);
+    check("whence -v for an everyday command", (await z("whence -v ls; whence -w ls; whence -c ls; whence ls")).out, "ls is a command of this terminal\nls: command\nls\nls\n");
+    check("whence -p looks only among the commands", await all("whence -p cd; whence -p ls"), [0, "ls\n", ""]);
+    check("umask: a wrong mask", await all("umask 999"), [1, "", "umask: bad umask\n"]);
+    check("umask: a new shell starts with 022", (await z("umask")).out, "022\n");
+    check("trap: a signal that is none", await all("trap 'echo x' NOSUCH"), [1, "", "trap: undefined signal: NOSUCH\n"]);
+    check("a } alone is a mistake, as in zsh", await all("echo }"), [1, "", "zsh: parse error near `}'\n"]);
+    check(";; outside case is a mistake", await all("echo a;; echo b"), [1, "", "zsh: parse error near `;;'\n"]);
+    check("case: a pattern needs its )", await all("case x in a echo; esac"), [1, "", "zsh: parse error near `echo'\n"]);
+    for (const text of ["case x in", "case x in a) echo a", "for (( i = 0; i < 2; i++ ))", "f() { echo a", "(( 1 +"]) {
+        let threw = false;
+        try { await fresh().run(text, { stdin: new Stream(), out: new Sink(), err: new Sink() }); } catch (e) { threw = e instanceof Incomplete; }
+        check("incomplete: " + text, threw, true);
+    }
+
+    /* On a screen the folder stack is printed, and cd - says where it went. */
+    const screen = async (source, cols = 40) => {
+        const tsh = fresh();
+        tsh.host.cols = () => cols;
+        tsh.cwd = "/home/kali";
+        const out = new Sink(true), err = new Sink(true);
+        await tsh.run(source, { stdin: new Stream(new Uint8Array(0), true), out, err });
+        return show(out.bytes()) + show(err.bytes());
+    };
+    check("pushd and popd print the list on a screen", await screen("pushd /tmp; pushd /; popd; popd"), "/tmp ~\n/ /tmp ~\n/tmp ~\n~\n");
+    check("pushd -q and popd -q are quiet", await screen("pushd -q /tmp; popd -q; dirs"), "~\n");
+    check("cd - prints the folder on a screen, with ~", await screen("mkdir -p work; cd work; cd /tmp; cd -; cd /tmp; cd /; cd -"), "~/work\n/tmp\n");
+    check("print -c fills the screen", await screen("print -c aaaa bb c dddddd e ff ggg hhhh i jjjjj", 20), "aaaa    ff\nbb      ggg\nc       hhhh\ndddddd  i\ne       jjjjj\n");
+
+    /* Traps. */
+    check("trap EXIT runs when the shell is left", await all("trap 'echo bye' EXIT; echo working; exit 3; echo not-run"), [3, "working\nbye\n", ""]);
+    check("the status in a trap for EXIT", (await z("trap 'echo \"status $?\"' EXIT; false; exit")).out, "status 1\n");
+    check("trap EXIT in a script", (await z("sh -c \"trap 'echo bye' EXIT; echo hello\"; echo after")).out, "hello\nbye\nafter\n");
+    check("trap EXIT in a function belongs to that call", (await z("f() { trap 'echo left f' EXIT; }; f; f; trap")).out, "left f\nleft f\n");
+    check("a trap does not change the status", (await z("trap 'true' ZERR; false; echo $?")).out, "1\n");
+    check("a trap for errors does not set itself off", (await z("trap 'false; echo in-trap' ZERR; false; echo after")).out, "in-trap\nafter\n");
+    check("trap DEBUG runs before each command", (await z("trap 'echo before' DEBUG; echo one; trap - DEBUG; echo two")).out, "before\none\nbefore\ntwo\n");
+    check("trap - alone takes every trap away", (await z("trap 'echo a' INT; trap 'echo b' ZERR; trap -; trap; false; echo quiet")).out, "quiet\n");
+    {
+        /* Ctrl+C with a trap for INT: the command stops, the trap runs, the line goes on. Twice within a second stops everything. */
+        const tsh = fresh();
+        let pending = run(tsh, "trap 'echo caught' INT; sleep 5; echo after");
+        setTimeout(() => tsh.interrupt(), 120);
+        let r = await pending;
+        check("Ctrl+C with a trap for INT", [r.status, r.out], [0, "caught\nafter\n"]);
+        pending = run(tsh, "sleep 5; sleep 5; echo not-run");
+        setTimeout(() => tsh.interrupt(), 1200);
+        setTimeout(() => tsh.interrupt(), 1500);
+        r = await pending;
+        check("Ctrl+C twice stops the line", [r.status, r.out], [130, "caught\n"]);
+        r = await run(tsh, "trap - INT; echo fine");
+        check("the shell goes on after that", r.out, "fine\n");
+    }
+}
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

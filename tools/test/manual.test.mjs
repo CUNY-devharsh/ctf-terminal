@@ -43,12 +43,12 @@ const sh0 = fresh();
 const names = [...sh0.commands.keys()].sort();
 const NEED_BROWSER = ["7z", "base58", "binwalk", "bunzip2", "bzcat", "bzip2", "exiftool", "file", "gunzip", "gzip", "hash-identifier", "hashid", "md5sum", "ndisasm", "qrencode", "readelf",
     "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "shasum", "tesseract", "unzip", "zbarimg", "zcat", "zgrep", "zlib-flate",
-    "apropos", "chef", "commands", "help", "man", "ops", "recipe", "upload", "download", "edit", "nano", "vi", "vim", "view", "cyberchef"];
+    "apropos", "chef", "commands", "help", "man", "ops", "recipe", "upload", "download", "scp", "edit", "nano", "vi", "vim", "view", "cyberchef"];
 
 /* 1. Every command has a page, and every page is a command. */
 for (const name of names) ok(`${name} has a manual page`, !!pageOf(name));
 for (const name of Object.keys(PAGES)) ok(`the page ${name} belongs to a command`, names.includes(name) || NEED_BROWSER.includes(name));
-ok("144 pages", Object.keys(PAGES).length === 144, `there are ${Object.keys(PAGES).length}`);
+ok("200 pages", Object.keys(PAGES).length === 200, `there are ${Object.keys(PAGES).length}`);
 for (const name of Object.keys(PAGES)) {
     const page = pageOf(name), text = manualPage(name, 80);
     ok(`${name}: the page has a line that says what it does, and a usage`, typeof page.does === "string" && page.does.length > 5 && Array.isArray(page.usage) && page.usage.length > 0);

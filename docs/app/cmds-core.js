@@ -5,6 +5,9 @@
 import { enc, dec, bin, unbin, lit, concat, isUtf8, show, hex, hexdump, humanSize } from "./bytes.js";
 import { UsageError, Failure, Stream, quote } from "./shell.js";
 import { FsError, VFS } from "./vfs.js";
+import { awkCommand } from "./awk.js";
+import { registerMoreCommands } from "./cmds-more.js";
+import { floatBody } from "./awk-format.js";
 
 /** Read options the usual way: -a -b, -ab, -n 5, -n5, --long, --long=value.
     A long name stands for a letter, or for a word of its own: "sort=" needs a
@@ -79,10 +82,11 @@ function lines(text) {
     return list;
 }
 
-/** Backslash escapes of echo -e and printf, on a byte string. */
-function unescape(text) {
+/** Backslash escapes of echo -e and printf, on a byte string. In the format of printf a byte in base 8 has
+    at most three digits (\0002 is a zero byte and a 2); in echo -e and %b it may be \0 and three more. */
+function unescape(text, format = false) {
     let stop = false;
-    const out = text.replace(/\\(x[0-9a-fA-F]{1,2}|0[0-7]{0,3}|[0-7]{1,3}|u[0-9a-fA-F]{4}|.)/gs, (all, e) => {
+    const out = text.replace(format ? /\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-9a-fA-F]{4}|.)/gs : /\\(x[0-9a-fA-F]{1,2}|0[0-7]{0,3}|[0-7]{1,3}|u[0-9a-fA-F]{4}|.)/gs, (all, e) => {
         if (stop) return "";
         switch (e[0]) {
             case "n": return "\n";
@@ -174,20 +178,12 @@ function trSet(spec) {
     return out;
 }
 
-/** A number the way C prints it for %f, %e and %g. */
+/** A number the way C prints it for %f, %e and %g: the exact digits, a tie goes to the even digit (%.0f of 2.5 is 2). */
 function cNumber(n, kind, flags = "", width, precision) {
-    const exp = (value, p) => value.toExponential(p).replace(/e([+-])(\d)$/, "e$10$2");
     const lower = kind.toLowerCase();
     let text;
     if (!Number.isFinite(n)) text = Number.isNaN(n) ? "nan" : n < 0 ? "-inf" : "inf";
-    else if (lower === "f") text = n.toFixed(precision === undefined ? 6 : Number(precision));
-    else if (lower === "e") text = exp(n, precision === undefined ? 6 : Number(precision));
-    else {
-        const p = precision === undefined ? 6 : Math.max(Number(precision), 1);
-        const x = n === 0 ? 0 : Number(n.toExponential(p - 1).split("e")[1]);
-        text = x < -4 || x >= p ? exp(n, p - 1) : n.toFixed(Math.max(p - 1 - x, 0));
-        if (!flags.includes("#")) text = text.includes("e") ? text.replace(/\.?0+e/, "e") : text.includes(".") ? text.replace(/\.?0+$/, "") : text;
-    }
+    else text = (n < 0 || Object.is(n, -0) ? "-" : "") + floatBody(Math.abs(n), lower, precision === undefined ? 6 : Number(precision), flags.includes("#"), false);
     if (kind === "E" || kind === "G") text = text.toUpperCase();
     if (!text.startsWith("-")) text = (flags.includes("+") ? "+" : flags.includes(" ") ? " " : "") + text;
     const w = width === undefined ? 0 : Number(width);
@@ -211,8 +207,29 @@ function strftime(format, date, utc) {
         try { zone = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" }).formatToParts(date).find((p) => p.type === "timeZoneName").value; } catch { zone = ""; }
     }
     const yday = Math.floor((Date.UTC(g("FullYear"), g("Month"), g("Date")) - Date.UTC(g("FullYear"), 0, 1)) / 86400000) + 1;
-    return format.replace(/%([a-zA-Z%])/g, (all, k) => {
+    /* The ISO 8601 week and the year it belongs to: weeks start on Monday, week 1 holds the first Thursday. */
+    const iso = () => {
+        const year = g("FullYear");
+        const weeksIn = (y) => { const jan1 = new Date(Date.UTC(y, 0, 1)).getUTCDay(); const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; return jan1 === 4 || (leap && jan1 === 3) ? 53 : 52; };
+        const week = Math.floor((yday - (g("Day") || 7) + 10) / 7);
+        if (week < 1) return [weeksIn(year - 1), year - 1];
+        if (week > weeksIn(year)) return [1, year + 1];
+        return [week, year];
+    };
+    return format.replace(/%[EO_^#-]?([a-zA-Z%])/g, (all, k) => {
         switch (k) {
+            case "C": return pad2(Math.floor(g("FullYear") / 100));
+            case "G": return String(iso()[1]);
+            case "g": return pad2(iso()[1] % 100);
+            case "V": return pad2(iso()[0]);
+            case "U": return pad2(Math.floor((yday - 1 + 7 - g("Day")) / 7));
+            case "W": return pad2(Math.floor((yday - 1 + 7 - ((g("Day") + 6) % 7)) / 7));
+            case "k": return String(g("Hours")).padStart(2, " ");
+            case "l": return String(g("Hours") % 12 || 12).padStart(2, " ");
+            case "P": return g("Hours") < 12 ? "am" : "pm";
+            case "r": return strftime("%I:%M:%S %p", date, utc);
+            case "x": return strftime("%m/%d/%y", date, utc);
+            case "X": return strftime("%H:%M:%S", date, utc);
             case "Y": return String(g("FullYear"));
             case "y": return pad2(g("FullYear") % 100);
             case "m": return pad2(g("Month") + 1);
@@ -266,7 +283,7 @@ function colorOf(name, node) {
 /** Names in columns, the way ls prints them on a screen. */
 export function columns(names, cols, widthOf = (s) => s.length, paint = (s) => s) {
     if (!names.length) return "";
-    const max = Math.max(...names.map(widthOf)) + 2;
+    const max = names.reduce((most, name) => Math.max(most, widthOf(name)), 0) + 2;
     const perRow = Math.max(Math.floor(cols / max), 1);
     const rows = Math.ceil(names.length / perRow);
     let out = "";
@@ -280,6 +297,13 @@ export function columns(names, cols, widthOf = (s) => s.length, paint = (s) => s
     }
     return out;
 }
+
+/* The users and groups of this machine. A file belongs to kali unless chown or chgrp said otherwise. */
+export const IDS = { kali: "1000", root: "0", sudo: "27" };
+export const ownerOf = (node, numeric = false) => { const name = node.owner || "kali"; return numeric ? IDS[name] || name : name; };
+export const groupOf = (node, numeric = false) => { const name = node.group || "kali"; return numeric ? IDS[name] || name : name; };
+/** stat has no name for an owner that is only a number */
+const named = (owner) => (/^\d+$/.test(owner) ? "UNKNOWN" : owner);
 
 export function registerCore(sh) {
     const fs = sh.fs;
@@ -338,7 +362,7 @@ export function registerCore(sh) {
 
     add("printf", "text", "print with a format: printf '%s is %d\\n' name 5", (c) => {
         if (!c.args.length) throw new UsageError("usage: printf FORMAT [ARGUMENT...]");
-        const format = unescape(lit(c.args[0]));
+        const format = unescape(lit(c.args[0]), true);
         const args = c.args.slice(1);
         let at = 0, out = "";
         const number = (text) => {
@@ -362,11 +386,9 @@ export function registerCore(sh) {
                     case "x": text = Math.trunc(number(arg)).toString(16); break;
                     case "X": text = Math.trunc(number(arg)).toString(16).toUpperCase(); break;
                     case "o": text = Math.trunc(number(arg)).toString(8); break;
-                    case "f": text = number(arg).toFixed(precision === undefined ? 6 : Number(precision)); break;
-                    case "e": case "E": text = cNumber(number(arg), kind, "", undefined, precision); break;
                     default: text = cNumber(number(arg), kind, flags.includes("#") ? "#" : "", undefined, precision);
                 }
-                if (flags.includes("+") && "dif".includes(kind) && !text.startsWith("-")) text = "+" + text;
+                if (flags.includes("+") && "difeEgG".includes(kind) && !text.startsWith("-")) text = "+" + text;
                 if (flags.includes("#") && kind === "x") text = "0x" + text;
                 if (width !== undefined) {
                     const w = Number(width);
@@ -483,7 +505,8 @@ export function registerCore(sh) {
             const text = bin(file.data), utf8 = isUtf8(file.data);
             let newlines = 0;
             for (let i = 0; i < file.data.length; i++) if (file.data[i] === 10) newlines++;
-            const longest = Math.max(0, ...(utf8 ? dec(file.data) : text).split("\n").map((line) => { let w = 0; for (const ch of line) w = ch === "\t" ? w + 8 - w % 8 : w + (/[\x00-\x1f\x7f]/.test(ch) ? 0 : 1); return w; }));
+            let longest = 0;
+            for (const line of (utf8 ? dec(file.data) : text).split("\n")) { let w = 0; for (const ch of line) w = ch === "\t" ? w + 8 - w % 8 : w + (/[\x00-\x1f\x7f]/.test(ch) ? 0 : 1); if (w > longest) longest = w; }
             const row = [newlines, (text.match(/[^\s]+/g) || []).length, utf8 ? [...dec(file.data)].length : file.data.length, file.data.length, longest];
             row.forEach((n, i) => { total[i] = i === 4 ? Math.max(total[i], n) : total[i] + n; });
             return { name: file.name, row };
@@ -505,7 +528,7 @@ export function registerCore(sh) {
             "exclude-dir": "exclude-dir=", "max-count": "m", "after-context": "A", "before-context": "B", context: "C",
         });
         const patterns = [...(many.e || [])];
-        for (const name of many.f || []) patterns.push(...lines(bin(name === "-" ? await c.input() : fs.readFile(c.path(name)))));
+        for (const name of many.f || []) for (const line of lines(bin(name === "-" ? await c.input() : fs.readFile(c.path(name))))) patterns.push(line);
         if (!many.e && !many.f) { if (!rest.length) throw new UsageError("usage: grep [OPTION]... PATTERN [FILE]..."); patterns.push(rest.shift()); }
         const test = patterns.length ? makeRegex(patterns.flatMap((p) => p.split("\n")), { fixed: !!o.F, extended: !!(o.E || o.P), ignoreCase: !!o.i, word: !!o.w, line: !!o.x }) : /(?!)/g;
         const glob = (pattern) => new RegExp("^" + pattern.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
@@ -595,7 +618,7 @@ export function registerCore(sh) {
         });
         const named = await inputs(c, rest);
         let list = [];
-        for (const file of named) list.push(...lines(bin(file.data)));
+        for (const file of named) for (const line of lines(bin(file.data))) list.push(line);
         const sep = o.t === undefined ? null : lit(o.t);
         if (sep !== null && sep.length !== 1) throw new UsageError(`the field separator must be one character: '${o.t}'`);
         /* A key is a part of the line: -k 2 is from field 2 to the end, -k 2,2 is field 2 alone, -k 2n,2 sorts it as a number. */
@@ -665,7 +688,7 @@ export function registerCore(sh) {
             let m = n + 1;
             while (m < list.length && key(list[m]) === key(list[n])) m++;
             const times = m - n;
-            if (o.D) { if (times > 1) out.push(...list.slice(n, m)); }
+            if (o.D) { if (times > 1) for (let k = n; k < m; k++) out.push(list[k]); }
             else if ((!o.d || times > 1) && (!o.u || times === 1)) out.push((o.c ? String(times).padStart(7) + " " : "") + list[n]);
             n = m;
         }
@@ -764,7 +787,7 @@ export function registerCore(sh) {
     add("column", "text", "line up columns: column -t -s ,", async (c) => {
         const { o, rest } = getopt(c.args, "t", "s", { table: "t", separator: "s" });
         const list = [];
-        for (const file of await inputs(c, rest)) list.push(...lines(show(file.data)));
+        for (const file of await inputs(c, rest)) for (const line of lines(show(file.data))) list.push(line);
         if (!o.t) { c.out(columns(list.filter((line) => line !== ""), c.cols)); return; }
         const rows = list.map((line) => (o.s === undefined ? line.trim().split(/\s+/) : line.split(o.s)));
         const widths = [];
@@ -795,7 +818,7 @@ export function registerCore(sh) {
             const n = first + k * step;
             out.push(o.f !== undefined ? o.f.replace(/%%|%([-+ 0#]*)(\d+)?(?:\.(\d+))?([feEgG])/g, (all, flags, width, precision, kind) => (all === "%%" ? "%" : cNumber(n, kind, flags, width, precision))) : n.toFixed(places));
         }
-        const width = o.w && o.f === undefined ? Math.max(...out.map((t) => t.length)) : 0;
+        const width = o.w && o.f === undefined ? out.reduce((most, t) => Math.max(most, t.length), 0) : 0;
         const sep = o.s === undefined ? "\n" : unescape(o.s);
         c.out(out.map((t) => (width ? (t.startsWith("-") ? "-" + t.slice(1).padStart(width - 1, "0") : t.padStart(width, "0")) : t)).join(sep) + (out.length ? "\n" : ""));
     });
@@ -1010,97 +1033,7 @@ export function registerCore(sh) {
         return exitCode;
     });
 
-    add("awk", "text", "print fields: awk '{print $2}', awk -F: '/root/ {print $1, $3}'", async (c) => {
-        const args = c.args.slice();
-        let fsep = null;
-        const vars = {};
-        while (args.length && /^-[Fv]/.test(args[0])) {
-            const flag = args.shift();
-            const value = flag.length > 2 ? flag.slice(2) : args.shift();
-            if (flag[1] === "F") fsep = value; else { const at = value.indexOf("="); vars[value.slice(0, at)] = value.slice(at + 1); }
-        }
-        const program = args.shift();
-        if (program === undefined) throw new UsageError("usage: awk [-F SEP] 'PATTERN {print $1, $2}' [FILE...]");
-        const sorry = () => new UsageError("this awk knows only patterns and print, such as: awk -F: '/text/ {print $1, $NF}', awk 'NR==2', awk '$3 > 10 {print $1}'");
-        const rules = [];
-        const ruleRe = /\s*(BEGIN|END|[^{}]*?)?\s*(?:\{([^{}]*)\})?\s*(?:;|\n|$)/gy;
-        let pos = 0;
-        while (pos < program.length) {
-            ruleRe.lastIndex = pos;
-            const m = ruleRe.exec(program);
-            if (!m || m[0] === "") { if (program.slice(pos).trim() === "") break; throw sorry(); }
-            pos = ruleRe.lastIndex;
-            const pattern = (m[1] || "").trim();
-            if (pattern === "" && m[2] === undefined) continue;
-            rules.push({ pattern, action: m[2] === undefined ? "print" : m[2].trim() });
-        }
-        const split = (line) => (fsep === null || fsep === " " ? line.trim().split(/\s+/).filter((f) => f !== "") : fsep.length === 1 ? line.split(fsep) : line.split(new RegExp(fsep)));
-        const state = { NR: 0, NF: 0, fields: [], line: "", vars };
-        const term = (text) => {
-            const t = text.trim();
-            let m;
-            if ((m = /^"((?:[^"\\]|\\.)*)"$/.exec(t))) return unescape(m[1]);
-            if (/^-?\d+(\.\d+)?$/.test(t)) return t;
-            if (t === "$0") return state.line;
-            if (t === "NR") return String(state.NR);
-            if (t === "NF") return String(state.NF);
-            if (t === "$NF") return state.fields[state.NF - 1] || "";
-            if ((m = /^\$\(NF-(\d+)\)$/.exec(t))) return state.fields[state.NF - 1 - Number(m[1])] || "";
-            if ((m = /^\$(\d+)$/.exec(t))) return Number(m[1]) === 0 ? state.line : state.fields[Number(m[1]) - 1] || "";
-            if ((m = /^length\((.*)\)$/.exec(t))) return String(term(m[1] || "$0").length);
-            if ((m = /^(toupper|tolower)\((.*)\)$/.exec(t))) return m[1] === "toupper" ? term(m[2]).toUpperCase() : term(m[2]).toLowerCase();
-            if (/^[A-Za-z_]\w*$/.test(t)) return state.vars[t] === undefined ? "" : String(state.vars[t]);
-            throw sorry();
-        };
-        const pieces = (text, sepRe) => {
-            const out = [];
-            let cur = "", quote = false, depth = 0;
-            for (let i = 0; i < text.length; i++) {
-                const ch = text[i];
-                if (quote) { cur += ch; if (ch === "\\") cur += text[++i] || ""; else if (ch === '"') quote = false; continue; }
-                if (ch === '"') { quote = true; cur += ch; continue; }
-                if (ch === "(") depth++;
-                if (ch === ")") depth--;
-                if (depth === 0 && sepRe.test(ch)) { if (cur.trim() !== "" || sepRe.source === ",") out.push(cur); cur = ""; continue; }
-                cur += ch;
-            }
-            if (cur.trim() !== "") out.push(cur);
-            return out;
-        };
-        const value = (expr) => pieces(expr, /\s/).map(term).join("");
-        const matches = (pattern) => {
-            if (pattern === "") return true;
-            let m;
-            if ((m = /^(!?)\/((?:[^/\\]|\\.)*)\/$/.exec(pattern))) return makeRegex(m[2], { global: false }).test(state.line) !== (m[1] === "!");
-            if ((m = /^(.+?)\s*(!?~)\s*\/((?:[^/\\]|\\.)*)\/$/.exec(pattern))) return makeRegex(m[3], { global: false }).test(term(m[1])) !== (m[2] === "!~");
-            if ((m = /^(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+)$/.exec(pattern))) {
-                const a = term(m[1]), b = term(m[3]);
-                const numeric = /^-?\d+(\.\d+)?$/.test(a.trim()) && /^-?\d+(\.\d+)?$/.test(b.trim());
-                const x = numeric ? Number(a) : a, y = numeric ? Number(b) : b;
-                return { "==": x === y, "!=": x !== y, ">": x > y, "<": x < y, ">=": x >= y, "<=": x <= y }[m[2]];
-            }
-            throw sorry();
-        };
-        const out = [];
-        const act = (action) => {
-            for (const stmt of action.split(";")) {
-                const s = stmt.trim();
-                if (s === "") continue;
-                const m = /^print\b(.*)$/s.exec(s);
-                if (!m) throw sorry();
-                out.push(m[1].trim() === "" ? state.line : pieces(m[1], /,/).map(value).join(" "));
-            }
-        };
-        for (const rule of rules) if (rule.pattern === "BEGIN") act(rule.action);
-        for (const file of await inputs(c, args)) {
-            for (const line of lines(bin(file.data))) {
-                state.NR++; state.line = line; state.fields = split(line); state.NF = state.fields.length;
-                for (const rule of rules) if (rule.pattern !== "BEGIN" && rule.pattern !== "END" && matches(rule.pattern)) act(rule.action);
-            }
-        }
-        for (const rule of rules) if (rule.pattern === "END") act(rule.action);
-        c.out(unbin(out.join("\n") + (out.length ? "\n" : "")));
-    });
+    add("awk", "text", "pattern scanning and text processing: awk '{print $2}', awk -F: '$3 >= 1000 {print $1}', awk -f prog.awk FILE", (c) => awkCommand(c, { strftime }));
 
     /* ----------------------------------------------------- bytes and hex */
 
@@ -1443,9 +1376,10 @@ export function registerCore(sh) {
                 const links = entries.map((e) => String(e.node.type === "dir" ? [...e.node.children.values()].filter((x) => x.type === "dir").length + 2 : 1));
                 const sizes = entries.map((e) => sizeText(sizeOf(e.node)));
                 const linkWidth = Math.max(...links.map((s) => s.length)), sizeWidth = Math.max(...sizes.map((s) => s.length));
-                const who = o.n ? "1000" : "kali";
+                const owners = entries.map((e) => ownerOf(e.node, o.n)), groups = entries.map((e) => groupOf(e.node, o.n));
+                const ownerWidth = Math.max(...owners.map((s) => s.length)), groupWidth = Math.max(...groups.map((s) => s.length));
                 entries.forEach((e, n) => {
-                    out += `${cells[n].lead}${modeText(e.node)} ${links[n].padStart(linkWidth)} ${o.g ? "" : who + " "}${o.o || o.G ? "" : who + " "}${sizes[n].padStart(sizeWidth)} ${timeText(e.node.mtime)} ${cells[n].text.slice(cells[n].lead.length)}\n`;
+                    out += `${cells[n].lead}${modeText(e.node)} ${links[n].padStart(linkWidth)} ${o.g ? "" : owners[n].padEnd(ownerWidth) + " "}${o.o || o.G ? "" : groups[n].padEnd(groupWidth) + " "}${sizes[n].padStart(sizeWidth)} ${timeText(e.node.mtime)} ${cells[n].text.slice(cells[n].lead.length)}\n`;
                 });
                 return out;
             }
@@ -1775,14 +1709,14 @@ export function registerCore(sh) {
             const human = strftime("%Y-%m-%d %H:%M:%S.%N %z", when, false), epoch = String(Math.floor(node.mtime / 1000));
             const field = (k) => ({
                 n: name, N: `'${name}'`, s: String(size), b: String(blocksOf(node) * 2), B: "512", o: "4096", f: ((node.type === "dir" ? 0o40000 : 0o100000) | node.mode).toString(16),
-                a: node.mode.toString(8), A: modeText(node), u: "1000", U: "kali", g: "1000", G: "kali", i: String(inodeOf(node)), h: String(links), F: kind,
+                a: node.mode.toString(8), A: modeText(node), u: ownerOf(node, true), U: named(ownerOf(node)), g: groupOf(node, true), G: named(groupOf(node)), i: String(inodeOf(node)), h: String(links), F: kind,
                 x: human, y: human, z: human, w: "-", X: epoch, Y: epoch, Z: epoch, W: "0", "%": "%",
             }[k]);
             const fill = (format) => format.replace(/%([-0]?\d*)([a-zA-Z%])/g, (all, pad, k) => { const v = field(k); if (v === undefined) return all; const w = Math.abs(Number(pad) || 0); return pad.startsWith("-") ? v.padEnd(w) : v.padStart(w, pad.startsWith("0") ? "0" : " "); });
             if (o.printf !== undefined) c.out(unbin(unescape(lit(fill(o.printf)))));
             else if (o.c !== undefined) c.out(fill(o.c) + "\n");
             else if (o.t) c.out(fill("%n %s %b %f %u %g 0 %i %h 0 0 %X %Y %Z %W %o") + "\n");
-            else c.out(`  File: ${name}\n  Size: ${String(size).padEnd(10)}\tBlocks: ${String(blocksOf(node) * 2).padEnd(10)} IO Block: 4096   ${kind}\n Inode: ${String(inodeOf(node)).padEnd(11)} Links: ${links}\nAccess: (${node.mode.toString(8).padStart(4, "0")}/${modeText(node)})  Uid: ( 1000/    kali)   Gid: ( 1000/    kali)\nModify: ${human}\n`);
+            else c.out(`  File: ${name}\n  Size: ${String(size).padEnd(10)}\tBlocks: ${String(blocksOf(node) * 2).padEnd(10)} IO Block: 4096   ${kind}\n Inode: ${String(inodeOf(node)).padEnd(11)} Links: ${links}\nAccess: (${node.mode.toString(8).padStart(4, "0")}/${modeText(node)})  Uid: (${ownerOf(node, true).padStart(5)}/${named(ownerOf(node)).padStart(8)})   Gid: (${groupOf(node, true).padStart(5)}/${named(groupOf(node)).padStart(8)})\nModify: ${human}\n`);
         }
         return status;
     });
@@ -1832,8 +1766,10 @@ export function registerCore(sh) {
                     const bits = parseInt(m[2], 8) & 0o777;
                     return (f) => (m[1] === "-" ? (f.node.mode & bits) === bits : m[1] === "/" ? bits === 0 || (f.node.mode & bits) !== 0 : f.node.mode === bits);
                 }
-                case "-user": case "-group": { const who = need(a); return () => who === "kali" || who === "1000"; }
-                case "-uid": case "-gid": { const test = compare(a, need(a)); return () => test(1000); }
+                case "-user": { const who = need(a); return (f) => who === ownerOf(f.node) || who === ownerOf(f.node, true); }
+                case "-group": { const who = need(a); return (f) => who === groupOf(f.node) || who === groupOf(f.node, true); }
+                case "-uid": { const test = compare(a, need(a)); return (f) => test(Number(ownerOf(f.node, true))); }
+                case "-gid": { const test = compare(a, need(a)); return (f) => test(Number(groupOf(f.node, true))); }
                 case "-nouser": case "-nogroup": return () => false;
                 case "-readable": return (f) => (f.node.mode & 0o400) !== 0;
                 case "-writable": return (f) => (f.node.mode & 0o200) !== 0;
@@ -1846,7 +1782,7 @@ export function registerCore(sh) {
                 case "-mount": case "-xdev": case "-noleaf": return () => true;
                 case "-print": acts = true; return (f) => { c.out(f.shown + "\n"); return true; };
                 case "-print0": acts = true; return (f) => { c.out(f.shown + "\0"); return true; };
-                case "-ls": acts = true; return (f) => { c.out(`${String(inodeOf(f.node)).padStart(9)} ${String(blocksOf(f.node)).padStart(6)} ${modeText(f.node)} ${String(links(f.node)).padStart(3)} kali     kali     ${String(sizeOf(f.node)).padStart(8)} ${whenText(f.node)} ${f.shown}\n`); return true; };
+                case "-ls": acts = true; return (f) => { c.out(`${String(inodeOf(f.node)).padStart(9)} ${String(blocksOf(f.node)).padStart(6)} ${modeText(f.node)} ${String(links(f.node)).padStart(3)} ${ownerOf(f.node).padEnd(8)} ${groupOf(f.node).padEnd(8)} ${String(sizeOf(f.node)).padStart(8)} ${whenText(f.node)} ${f.shown}\n`); return true; };
                 case "-printf": {
                     acts = true;
                     const format = unescape(lit(need(a)));
@@ -1855,7 +1791,7 @@ export function registerCore(sh) {
                             const cut = f.shown.lastIndexOf("/"), when = new Date(f.node.mtime);
                             const v = k[0] === "T" ? (k[1] === "@" ? (f.node.mtime / 1000).toFixed(10) : strftime("%" + k[1], when, false)) : {
                                 p: f.shown, f: f.name, h: cut < 0 ? "." : cut === 0 ? "/" : f.shown.slice(0, cut), P: f.shown === f.start ? "" : f.shown.slice(f.start.replace(/\/$/, "").length + 1),
-                                s: String(sizeOf(f.node)), k: String(blocksOf(f.node)), b: String(blocksOf(f.node) * 2), m: f.node.mode.toString(8), M: modeText(f.node), u: "kali", g: "kali", U: "1000", G: "1000",
+                                s: String(sizeOf(f.node)), k: String(blocksOf(f.node)), b: String(blocksOf(f.node) * 2), m: f.node.mode.toString(8), M: modeText(f.node), u: ownerOf(f.node), g: groupOf(f.node), U: ownerOf(f.node, true), G: groupOf(f.node, true),
                                 y: f.node.type === "dir" ? "d" : "f", d: String(f.depth), i: String(inodeOf(f.node)), n: String(links(f.node)), t: strftime("%a %b %e %H:%M:%S.%N %Y", when, false), "%": "%",
                             }[k];
                             if (v === undefined) return all;
@@ -2156,6 +2092,9 @@ export function registerCore(sh) {
         if (!o.q) c.err(`saved ${name} (${got.data.length} bytes)\n`);
         return 0;
     });
+
+    /* od, comm, join, split, numfmt and the other commands of cmds-more.js */
+    registerMoreCommands(sh, { add, getopt, inputs, lines, makeRegex, ranges, strftime, unescape, IDS, ownerOf, groupOf });
 }
 
 export { strftime, lines, makeRegex, unescape, inputs };

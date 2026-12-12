@@ -20,11 +20,13 @@ export class FsError extends Error {
 }
 
 const now = () => Date.now();
-const newDir = (mtime = now()) => ({ type: "dir", children: new Map(), mtime, mode: 0o755 });
+const newDir = (mtime = now(), mode = 0o755) => ({ type: "dir", children: new Map(), mtime, mode });
 const newFile = (data, mtime = now(), mode = 0o644) => ({ type: "file", data, mtime, mode });
 
 export class VFS {
     constructor() {
+        /* The rights a new file or folder does not get: the umask of the shell. */
+        this.umask = 0o022;
         this.root = newDir();
         this.onChange = null;
     }
@@ -65,7 +67,7 @@ export class VFS {
     stat(abs) {
         const node = this.lookup(abs);
         if (!node) throw new FsError("ENOENT", abs);
-        return { type: node.type, size: node.type === "file" ? node.data.length : node.children.size, mtime: node.mtime, mode: node.mode };
+        return { type: node.type, size: node.type === "file" ? node.data.length : node.children.size, mtime: node.mtime, mode: node.mode, owner: node.owner || "kali", group: node.group || "kali" };
     }
 
     parentOf(abs) {
@@ -96,7 +98,7 @@ export class VFS {
             old.data = data; old.mtime = now();
             if (mode !== undefined) old.mode = mode;
         } else {
-            parent.children.set(name, newFile(data, now(), mode === undefined ? 0o644 : mode));
+            parent.children.set(name, newFile(data, now(), mode === undefined ? 0o666 & ~this.umask : mode));
             parent.mtime = now();
         }
         this.changed();
@@ -109,14 +111,14 @@ export class VFS {
             for (const part of abs.split("/")) {
                 if (part === "") continue;
                 let next = node.children.get(part);
-                if (!next) { next = newDir(); node.children.set(part, next); node.mtime = now(); }
+                if (!next) { next = newDir(now(), 0o777 & ~this.umask); node.children.set(part, next); node.mtime = now(); }
                 if (next.type !== "dir") throw new FsError("ENOTDIR", abs);
                 node = next;
             }
         } else {
             const [parent, name] = this.parentOf(abs);
             if (parent.children.has(name)) throw new FsError("EEXIST", abs);
-            parent.children.set(name, newDir());
+            parent.children.set(name, newDir(now(), 0o777 & ~this.umask));
             parent.mtime = now();
         }
         this.changed();
@@ -178,6 +180,15 @@ export class VFS {
         this.changed();
     }
 
+    /** Give a file or folder to another user or group. Only the names are kept: nothing here is locked away from anybody. */
+    chown(abs, owner, group) {
+        const node = this.lookup(abs);
+        if (!node) throw new FsError("ENOENT", abs);
+        if (owner !== undefined) { if (owner === "kali") delete node.owner; else node.owner = owner; }
+        if (group !== undefined) { if (group === "kali") delete node.group; else node.group = group; }
+        this.changed();
+    }
+
     touch(abs) {
         const node = this.lookup(abs);
         if (node) { node.mtime = now(); this.changed(); } else this.writeFile(abs, new Uint8Array(0));
@@ -204,8 +215,10 @@ export class VFS {
         const dirs = [], files = [];
         for (const [path, node] of this.walk("/")) {
             if (path === "/") continue;
-            if (node.type === "dir") dirs.push([path, node.mtime]);
-            else files.push([path, node.data, node.mtime, node.mode]);
+            /* owner and group are written only when they are not kali, so older copies stay readable */
+            const who = node.owner || node.group ? [node.owner || "kali", node.group || "kali"] : [];
+            if (node.type === "dir") dirs.push(who.length ? [path, node.mtime, node.mode, ...who] : [path, node.mtime]);
+            else files.push([path, node.data, node.mtime, node.mode, ...who]);
         }
         return { version: 1, dirs, files };
     }
@@ -215,11 +228,17 @@ export class VFS {
         const quiet = this.onChange;
         this.onChange = null;
         try {
-            for (const [path, mtime] of saved.dirs) { this.mkdir(path, { parents: true }); this.lookup(path).mtime = mtime; }
-            for (const [path, data, mtime, mode] of saved.files) {
+            for (const [path, mtime, mode, owner, group] of saved.dirs) {
+                this.mkdir(path, { parents: true });
+                const node = this.lookup(path);
+                node.mtime = mtime;
+                if (owner !== undefined) { node.mode = mode; this.chown(path, owner, group); }
+            }
+            for (const [path, data, mtime, mode, owner, group] of saved.files) {
                 this.mkdir(VFS.split(path)[0], { parents: true });
                 this.writeFile(path, data instanceof Uint8Array ? data : new Uint8Array(data), { mode });
                 this.lookup(path).mtime = mtime;
+                if (owner !== undefined) this.chown(path, owner, group);
             }
         } finally { this.onChange = quiet; }
     }

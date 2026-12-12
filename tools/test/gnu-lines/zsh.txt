@@ -1,0 +1,150 @@
+# The shell itself: these lines are compared with zsh (zsh -f -c LINE), not with bash.
+# Each line starts in a new shell. Only what is printed and the exit status are compared.
+
+# --- arithmetic: whole and decimal numbers, zsh's own order of the operators
+echo $(( 1 + 2 << 3 )) $(( 1 | 2 == 2 )) $(( -2 ** 2 )) $(( 2 ** 3 & 1 )) $(( 2 * 3 ** 2 )) $(( 2 ** 3 ** 2 ))
+echo $(( 1 ^^ 1 )) $(( 1 ^^ 0 )) $(( 6 & 3 == 2 )) $(( 1 < 2 == 1 )) $(( 7 & 3 | 8 )) $(( ~5 )) $(( !0 )) $(( !7 ))
+echo $(( 5 > 3 ? 10 : 20 )) $(( 1 ? 2 : 3 ? 4 : 5 )) $(( 0 ? 2 : 0 ? 4 : 5 ))
+d=0; echo $(( d ? 10 / d : -1 )) $(( 0 && (x = 5) )) "[$x]" $(( 1 || (y = 5) )) "[$y]" $(( 1 && (z = 5) )) "[$z]"
+a=3; echo $(( a++ )) $a $(( ++a )) $a $(( a-- )) $(( --a )) $(( a += 5 )) $(( a *= 2 )) $(( a -= 1 )) $(( a /= 2 )) $(( a %= 4 ))
+a=3; echo $(( a **= 3 )) $(( a <<= 2 )) $(( a >>= 1 )) $(( a |= 1 )) $(( a &= 6 )) $(( a ^= 5 ))
+echo $(( 16#ff )) $(( 2#1010 )) $(( 0x1F )) $(( 010 )) $(( 8#17 )) $(( 36#z )) $(( 0b101 )) $(( 08 ))
+echo $(( 1,2,3 )) $(( (1+2)*3 )) $(( -7 / 2 )) $(( -7 % 2 )) $(( 7 % -2 )) $(( 7 / 2 )) $(( 2 ** 10 )) $(( 2 ** 62 ))
+echo $(( 1e2 )) $(( 1.5 + 1 )) $(( 3 / 2.0 )) $(( 10 % 3.5 )) $(( 2 ** 0.5 )) $(( 1 / 4. )) $(( 5. )) $(( .5 + .5 )) $(( 1e-3 ))
+echo $(( 123456789.123456789 )) $(( 1.0e10 )) $(( 0.1 + 0.2 )) $(( 100000000000000000000. )) $(( 3 == 3.0 )) $(( 7.9 % 2 )) $(( 2 ** -1 ))
+echo $(( 1.5 << 1 )) $(( 7.9 & 3 )) $(( 1 / 3. )) $(( 10 ** 100. )) $(( -0.5 )) $(( 1e300 * 1e300 )) $(( 22 / 7. ))
+x=abc; abc=4; echo $(( x + 1 )); y="2 + 3"; echo $(( y * 2 )); echo $(( nosuch + 1 )) $(( $abc * 2 )) $(( ${abc} + 1 ))
+echo $(( 5 > 3 && 2 > 1 )) $(( 5 > 3 || 1 / 0 )) $(( 0 && 1 / 0 )) $(( 0 ? 1 / 0 : 7 )) $(( 1 > 2 || 3 > 2 )) $(( 1 <= 1 )) $(( 2 >= 3 )) $(( 2 != 3 ))
+n=5; echo "$(( n * 2 ))" "x$((n+1))y" $(( n )) $(( (n) )) $(( n++ + ++n )) $n
+
+# --- (( )) as a command, for (( )), while (( ))
+x=5; (( x > 3 )) && echo big; (( x < 3 )) || echo notsmall; (( y = x * 2.5 )); echo $y; (( 0 )); echo $?; (( 1 )); echo $?; (( 0.0 )); echo $?
+(( 1 + )) 2>/dev/null; echo "next $?"
+(( 1 / 0 )) 2>/dev/null; echo "next $?"
+for (( i = 0; i < 3; i++ )); do echo -n "$i "; done; echo; for ((i=3;i>0;i--)) do echo -n "$i "; done; echo
+for ((;;)); do echo once; break; done; i=0; while (( i < 3 )); do (( i++ )); if (( i == 2 )); then continue; fi; echo "i=$i"; done
+for (( i = 1, j = 10; i < j; i *= 2, j -= 1 )); do echo "$i $j"; done
+sum=0; for (( i = 1; i <= 100; i++ )); do (( sum += i )); done; echo $sum
+if (( 3 > 2 )); then echo yes; else echo no; fi; if (( 3 < 2 )); then echo yes; elif (( 1 )); then echo elif; fi
+i=0; until (( i >= 3 )); do (( i++ )); done; echo $i; ! (( 0 )) && echo negated
+((echo sub1); (echo sub2))
+(( x = 2 ** 8 )); echo $x; (( x++ )); echo $x; (( x == 257 )) && echo ok
+
+# --- case
+for w in apple Banana cherry "two words" 42 -x --long; do case $w in a*) echo "$w starts with a";; [A-Z]*) echo "$w capital";; *" "*) echo "$w has a space";; [0-9]*) echo "$w number";; -?) echo "$w short option";; --*) echo "$w long option";; *) echo "$w other";; esac; done
+v="a*"; case abc in $v) echo var-pattern-matches;; *) echo var-is-literal;; esac; case "a*" in $v) echo literal-match;; esac
+case abc in "a*") echo quoted-matches;; a\*) echo esc-matches;; a*) echo plain-matches;; esac; case x in a) echo a;; esac; echo "st $?"
+case b in a) echo 1;; b) echo 2;& c) echo 3;| d) echo 4;; b) echo 5;; esac
+case yes in y|yes|Y) echo agreed;; n|no) echo refused;; esac; case no in (y|yes) echo agreed;; (n|no) echo refused;; esac
+case "" in "") echo empty;; *) echo not-empty;; esac; case x in ?) echo one-char;; esac; case xy in ?) echo one;; ??) echo two;; esac
+case file.tar.gz in *.gz) echo gzip;; *.tar) echo tar;; esac; case README in [[:upper:]]*) echo upper;; esac; case 7 in [!0-9]) echo no;; [0-9]) echo digit;; esac
+case a in a) false;; esac; echo "st $?"; case a in a) ;; esac; echo "st $?"; x=3; case $x in 1) echo one;; 2|3) echo "two or three";; esac
+f() { case $1 in start) echo starting;; stop) echo stopping;; *) echo "usage: f start|stop"; return 2;; esac; }; f start; f stop; f other; echo "st $?"
+case "a b" in a\ b) echo escaped-space;; esac; case 'a]' in a\]) echo bracket;; esac; case abc in a[bx]c) echo set;; esac; case a-c in a[-x]c) echo dash;; esac
+
+# --- typeset, declare, local, readonly, integer, float
+integer n=5; n=n+2*3; echo $n; n=abc; echo $n; n=3.9; echo $n; n=; echo "[$n]"
+float f=1.5; echo $f; typeset -F g=2; echo $g; typeset -F 2 h=3.14159; echo $h; typeset -E 3 e=1234.5; echo $e
+typeset -i 16 hx=255; echo $hx; typeset -i 2 b=10; echo $b; typeset -i8 o=64; echo $o; hx=hx+1; echo $hx
+typeset -l lo=ABC; echo $lo; typeset -u up=abc; echo $up; lo=XyZ; echo $lo; up=XyZ; echo $up
+typeset -Z 5 z=42; echo $z; typeset -L 3 l=abcdef; echo "[$l]"; typeset -R 3 r=abcdef; echo "[$r]"; typeset -L 6 p=ab; echo "[$p]"; typeset -R 6 q=ab; echo "[$q]"
+typeset -i n=7; typeset -i 16 hx=255; float f=1.5; typeset -F g=2; typeset -F 3 h=1; typeset -E 4 e=2; typeset -p n hx f g h e
+typeset -l lo=AB; typeset -u up=ab; typeset -r ro=1; typeset -x ex=1; typeset -ix ix=3; typeset -Z 5 z=42; typeset -L 4 l=ab; typeset -R 4 r=ab; typeset -rx rx=9; typeset -p lo up ro ex ix z l r rx
+s="a b"; q="it's"; e=""; n=5; typeset -p s q e n; typeset -p nosuch 2>/dev/null; echo "st $?"
+x=1; typeset x; typeset y; typeset -p y; echo "[$y]"; x=AbC; typeset -l x; echo $x; typeset -p x; typeset +l x; echo $x
+declare d=4; declare -i di=d*2; echo $d $di; declare -p d di; declare -r dr=1; declare -p dr
+readonly r=1; echo $r; readonly -p r 2>/dev/null | head -1; typeset -p r
+readonly r=1; r=2; echo not-run
+readonly r=1; unset r 2>/dev/null; echo "st $? $r"
+f() { local x=in; echo $x; g; echo $x; }; g() { echo "g sees $x"; x=changed; }; x=out; f; echo $x
+f() { local a b=2 c; echo "[$a] [$b] [$c]"; a=1; }; a=keep; f; echo $a; f() { typeset t=local; }; f; echo "[$t]"; f() { g=global; }; f; echo $g
+f() { integer i=5; i=i*2; echo $i; float x=1; echo $x; readonly ro=7; echo $ro; }; f; echo "[$i] [$x] [$ro]"
+f() { typeset -g gv=set; local lv=set; }; f; echo "[$gv] [$lv]"; f() { local x=1; f2; echo $x; }; f2() { local x=2; echo $x; }; f
+x=top; f() { local x; echo "[$x]"; x=inner; echo $x; }; f; echo $x; f() { echo $x; local x=late; echo $x; }; f; echo $x
+integer i; echo $i; float f; echo $f; integer a=3 b=4; echo $(( a * b )); integer c=a+b; echo $c; i=i+1; i+=1; echo $i
+float f=10/4; echo $f; f=10/4.; echo $f; integer i=10; f=i/4; echo $f; i=7.9; echo $i; i=-7.9; echo $i
+typeset -i x=3 y=4; typeset -p x y; typeset -F 1 t=2.25 u=2.35; echo $t $u; typeset -E 2 v=15; echo $v
+local topl=5; echo $topl; typeset -p topl
+
+# --- let
+let "x = 3 + 4" "y = x * 2"; echo $x $y $?; let 0; echo $?; let 1; echo $?; let "z = 7 / 2."; echo $z
+let x=5 y=x+1; echo $x $y; let "x++" "y--"; echo $x $y; let "x == 6"; echo $?; let "x == 0"; echo $?
+let 2>/dev/null; echo "st $?"; let "1 +" 2>/dev/null; echo "st $?"; let "a = 5, b = a * 2"; echo $a $b
+
+# --- print
+print hello world; print -n no; print " newline"; print -l one two three; print -r 'a\tb'; print 'a\tb' | od -c | head -1
+print -N a b c | od -c | head -1; print -o pear apple fig; print -O pear apple fig; print -oi b A c; print -Oi b A c
+print -l; echo "[after print -l]"; print -l ""; print; print -n; print -rn -- "-x\n"; echo; print -- -n; print - -l
+print -C 3 aaaa bb c dddddd e ff ggg; print -aC 3 aaaa bb c dddddd e ff ggg; print -C 2 a b c d e; print -C 1 x y
+print -c aaaa bb c dddddd e ff; print -f '%s=%d\n' a 1 b 2; print -f '%5.2f|%-4s|%x\n' 3.14159 ab 255; print -m 'a*' apple banana avocado
+print -D $HOME/sub /tmp $HOME; print 'tab\there' 'bell\a' 'esc\e[0m' 'oct\0101' 'hex\x41' 'unié' | od -c | head -3
+print -r -- 'raw\nstays' 'two'; print 'stop\chere' 'gone'; echo "[next]"; print -R -n 'x\ty'; echo; print -l -- -a -b
+print -x 2>/dev/null; echo "st $?"; print -u2 to-stderr 2>/dev/null; echo "st $?"; print -u1 to-stdout; print -u 1 spaced
+print -l a b | wc -l; print -n a b | wc -c; print -N a b | wc -c; print -ln a b | od -c | head -1; print -C 2 -- 1 22 333 4444
+print "quoted  spaces" unquoted   spaces; print -r -- $'dollar\tquote'; print -e 2>/dev/null; echo "st $?"; print -lr 'a\b' 'c\d'
+
+# --- getopts
+f() { while getopts "ab:c" opt; do echo "$opt [$OPTARG] $OPTIND"; done; echo "end $OPTIND [$opt]"; }; f -a -b val -c rest
+f() { while getopts "ab:c" opt; do echo "$opt [$OPTARG] $OPTIND"; done; echo "end $OPTIND"; }; f -abval -c; f -ac -b val x y; f; f plain -a; f -- -a
+f() { while getopts ":ab:" opt; do echo "$opt [$OPTARG] $OPTIND"; done; }; f -x -b; f -a -z -b v
+f() { while getopts "ab:" opt 2>/dev/null; do echo "$opt [$OPTARG] $OPTIND"; done; }; f -x -a; f -b
+f() { local opt v=0 n=; while getopts "vn:" opt; do case $opt in v) (( v++ ));; n) n=$OPTARG;; ?) return 2;; esac; done; shift $(( OPTIND - 1 )); echo "v=$v n=$n rest=$*"; }; f -vv -n kali a b; f -n x; f one
+while getopts "a:b" o -a 1 -b extra; do echo "$o $OPTARG"; done; echo $OPTIND; OPTIND=1; while getopts "x" o -x -x; do echo $o; done
+f() { while getopts "a+b" opt; do echo "$opt"; done; }; f -a +b +a -b; getopts 2>/dev/null; echo "st $?"; getopts ab 2>/dev/null; echo "st $?"
+f() { getopts "a" o; echo "$? $o $OPTIND"; getopts "a" o; echo "$? $o $OPTIND"; getopts "a" o; echo "$? $o $OPTIND"; }; f -a -a
+
+# --- pushd, popd, dirs
+dirs; pushd /tmp; dirs; pushd /; dirs; dirs -v; dirs -p; popd; dirs; popd; dirs; pwd | sed "s|$HOME|HOME|"
+pushd /tmp; pushd /; pushd sub 2>/dev/null; echo "st $?"; dirs; pushd; dirs; pushd +2; dirs; pwd | sed "s|$HOME|HOME|"
+pushd /tmp; pushd /; pushd ~/sub; dirs; popd +1; dirs; popd -0; dirs; popd +5 2>/dev/null; echo "st $?"
+popd 2>/dev/null; echo "st $?"; pushd 2>/dev/null; echo "st $?"; pushd /nosuch 2>/dev/null; echo "st $?"; pushd f.txt 2>/dev/null; echo "st $?"; dirs
+pushd -q /tmp; pushd -q /; dirs -l | sed "s|$HOME|HOME|g"; dirs -c; dirs; pushd sub; cd /tmp; dirs; popd; pwd | sed "s|$HOME|HOME|"
+cd sub; pushd ..; dirs; popd; dirs; cd /tmp; cd -; dirs; chdir /tmp; pwd; chdir; pwd | sed "s|$HOME|HOME|"
+
+# --- functions, unfunction, whence, where
+f() { echo hi; }; functions f; g() { if true; then echo a; else echo b; fi; for i in 1 2; do echo $i; done; }; functions g
+f() { a && b || c; x | y | z; ! q; { g1; g2 }; (s1; s2); while t; do w; done; until t; do u; done; echo hi > out 2>&1; cat < in >> log; v=1 w="a b" cmd arg; x=5; h() { inner; }; for i; do p; done; }; functions f
+f() { (( i++ )); ((x=1+2)); for (( i = 0; i < 3; i++ )); do echo $i; done; case $1 in a|b) echo ab;; (c) echo c;& "d e") echo d;| *) echo other; echo two;; esac; while (( i > 0 )); do (( i-- )); done; }; functions f
+f() { local x=1; typeset -i n=2; echo "q $x" 's q' $(sub) `bt` $((1+2)); }; functions f; function k { echo k; }; functions k
+f() { :; }; g() { :; }; functions | grep -c '() {'; unfunction f; functions f; echo "st $?"; unfunction nosuch 2>/dev/null; echo "st $?"; functions g | head -1
+f() { echo first; }; f; f() { echo second; }; f; unfunction f; f 2>/dev/null; echo "st $?"
+whence cd; whence -v cd echo print; whence -w cd if while typeset nosuch; whence nosuch; echo "st $?"; whence -v nosuch; echo "st $?"
+alias ll='ls -l'; f() { :; }; whence ll f; whence -v ll; whence -w ll f; whence -c ll; whence -c cd; whence -f f; whence -c f
+whence -v if then case esac; whence -w '[[' '{' '!'; whence -c while; whence -a cd; where cd; where nosuch; echo "st $?"
+f() { echo fn; }; alias f='echo alias'; whence -wa f; where f; whence -m 'pushd' 'pop?'; whence -wm 'unfunc*' 'whenc?'
+builtin echo hi; builtin cd /tmp; pwd; builtin nosuch 2>/dev/null; echo "st $?"; builtin; echo "st $?"; cd() { echo "my cd"; }; cd /; builtin cd /tmp; pwd
+echo() { builtin echo "wrapped: $*"; }; echo hello; unfunction echo; echo plain; print() { builtin print -r -- "<$1>"; }; print x
+
+# --- trap
+trap 'echo bye' EXIT; echo working; exit
+trap 'echo bye' EXIT; echo working; exit 7
+trap 'echo bye' EXIT; echo working; bye
+f() { trap 'echo leaving f' EXIT; echo in f; }; f; echo after f; trap; echo "st $?"
+trap 'echo bye' EXIT; trap 'echo int' INT; trap; trap - INT; trap; trap - EXIT; trap; echo done; exit
+trap 'echo failed' ZERR; true; false; echo next; ls /nosuch 2>/dev/null; if false; then :; fi; false || echo guarded; false && echo no; echo end
+trap 'echo e' ERR; false; trap; trap - ERR; false; echo quiet; trap 'echo x' NOSUCH 2>/dev/null; echo "st $?"
+trap 'echo first' EXIT; trap 'echo second' EXIT; exit 3
+f() { trap 'echo f-exit' EXIT; return 4; }; f; echo "st $?"; trap 'echo "status $?"' EXIT; false; exit
+trap "echo a; echo b" USR1; trap -- 'echo dashes' INT; trap; trap INT; trap; trap 'if true; then echo x; fi' USR2; trap
+x=1; trap 'echo "x is $x"' EXIT; x=2; exit
+f() { trap 'echo inner' EXIT; g; echo f-done; }; g() { trap 'echo g-exit' EXIT; echo in-g; }; f; echo top
+trap 'echo debug' DEBUG; echo one; echo two; trap - DEBUG; echo three
+trap '' INT; trap; trap 'echo t' 2 15; trap | sort; trap - 2 15; trap; echo "st $?"
+
+# --- umask
+umask; umask -S; umask 077; umask; umask -S; touch u1; mkdir ud; stat -c '%a' u1 ud; umask 022; touch u2; stat -c '%a' u2
+umask u=rwx,g=rx,o=; umask; umask -S; umask g-r; umask; umask a+r; umask; umask go=; umask -S; umask 0; umask; umask 7; umask
+umask 999 2>/dev/null; echo "st $?"; umask u=q 2>/dev/null; echo "st $?"; umask; umask 027; echo hi > u3; stat -c '%a' u3; umask 0022; umask
+
+# --- bye, chdir, builtin
+echo before; bye 3; echo not reached
+false; bye
+(bye 5); echo "st $?"; f() { bye 6; }; (f); echo "st $?"
+chdir /tmp && pwd; chdir /nosuch 2>/dev/null; echo "st $?"; chdir - >/dev/null; pwd | sed "s|$HOME|HOME|"
+
+# --- NAME+=VALUE, and } that ends a command
+s=ab; s+=cd; echo $s; integer n=5; n+=3; echo $n; float f=1.5; f+=1; echo $f; u+=new; echo $u; n+=n; echo $n
+{ echo a }; { echo b; echo c }; f() { echo in-f }; f; { echo x } > /dev/null; echo "st $?"; if true; then { echo d }; fi
+# --- the trap for errors
+trap 'echo failed' ZERR; true && false; echo 1; false && true; echo 2; ! true; echo 3; false | true; echo 4; true | false; echo 5; (false); echo 6; { false; }; echo 7
+trap 'echo failed' ZERR; f() { false; echo in-f; }; f; g() { return 3; }; g; echo 8; while false; do :; done; echo 9; until true; do :; done; echo 10

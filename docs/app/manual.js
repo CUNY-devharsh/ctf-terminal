@@ -1,5 +1,5 @@
 /* The manual of the everyday commands: what "man NAME" and "NAME --help" print.
-   The pages are plain data in man-files.js, man-text.js and man-tools.js.
+   The pages are plain data in man-files.js, man-text.js, man-tools.js, man-shell.js and man-more.js.
    tools/test/manual.test.mjs compares every page with the code, so that a
    switch a command accepts is on its page, and a switch on a page is accepted. */
 
@@ -7,8 +7,10 @@ import { wrap } from "./html-text.js";
 import FILES from "./man-files.js";
 import TEXT from "./man-text.js";
 import TOOLS from "./man-tools.js";
+import SHELL from "./man-shell.js";
+import MORE from "./man-more.js";
 
-export const PAGES = { ...FILES, ...TEXT, ...TOOLS };
+export const PAGES = { ...FILES, ...TEXT, ...TOOLS, ...SHELL, ...MORE };
 
 /** The page of a command. A page with "same" is another name for a command and takes the rest of that page. */
 export function pageOf(name) {
@@ -67,4 +69,5 @@ export function registerManual(sh) {
     /* A few commands take --help as plain text, as they do in a real shell: echo --help prints --help. */
     sh.helpSwitch = (cmd) => { const page = cmd && cmd.group !== "chef" ? pageOf(cmd.name) : null; return !!page && page.help !== false; };
     sh.flagsOf = (name) => flagsOf(name);
+    sh.pageOf = (name) => pageOf(name);
 }

@@ -33,3 +33,6 @@ sed $'1d\ns/t/T/' pat.txt
 sed $'2i\\\ninserted' pat.txt
 sed $'1a\\\nline A\\\nline B' pat.txt
 sed $'# a comment\n2d' pat.txt
+printf '%.0f %.0f %.2f %.1f %5.1f|%+g %+e %.3f %g %G\n' 2.5 3.5 0.125 0.25 2.25 1e21 5 1e21 0.0001 1e-10
+seq -f '%.1f' 0.25 0.5 1.25
+seq -f '%e' 1 2 5

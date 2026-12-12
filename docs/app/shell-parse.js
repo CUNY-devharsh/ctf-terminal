@@ -14,7 +14,9 @@ export class ParseError extends Error {
 
 const META = new Set([" ", "\t", "\n", "|", "&", ";", "(", ")", "<", ">"]);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*/;
-const RESERVED = new Set(["if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until", "{", "}", "!"]);
+const RESERVED = new Set(["if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until", "case", "esac", "{", "}", "!"]);
+/* After one of these words a command starts, so (( there opens arithmetic. */
+const BEFORE_COMMAND = new Set(["if", "elif", "while", "until", "then", "do", "else", "!", "{", "for"]);
 
 class Lexer {
     constructor(src) { this.s = src; this.i = 0; this.tokens = []; this.pending = []; }
@@ -27,6 +29,7 @@ class Lexer {
             if (c === "\\" && s[this.i + 1] === "\n") { this.i += 2; continue; }
             if (c === "\n") { this.i++; this.tokens.push({ t: "op", v: "\n" }); this.heredocs(); continue; }
             if (c === "#") { while (this.i < s.length && s[this.i] !== "\n") this.i++; continue; }
+            if (c === "(" && s[this.i + 1] === "(" && this.arithmetic()) continue;
             const fd = /^\d+(?=[<>])/.exec(s.slice(this.i, this.i + 4));
             if (fd) this.i += fd[0].length;
             const op = this.operator(fd ? Number(fd[0]) : null);
@@ -35,6 +38,19 @@ class Lexer {
         }
         if (this.pending.length) throw new Incomplete("here document");
         return this.tokens;
+    }
+
+    /** (( ... )) where a command starts is arithmetic. ((a); (b)), two subshells, is not: its first ) does not end it. */
+    arithmetic() {
+        const last = this.tokens[this.tokens.length - 1];
+        const starts = !last || last.t === "op" || (last.t === "word" && last.parts.length === 1 && last.parts[0].k === "lit" && BEFORE_COMMAND.has(last.parts[0].v));
+        if (!starts) return false;
+        let end, inner;
+        try { end = this.closeParen(this.i); inner = this.closeParen(this.i + 1); } catch (e) { return false; }
+        if (inner !== end - 1) return false;
+        this.tokens.push({ t: "arith", src: this.s.slice(this.i + 2, inner) });
+        this.i = end + 1;
+        return true;
     }
 
     operator(fd) {
@@ -69,6 +85,7 @@ class Lexer {
         if (is("<")) return redir(1, "<");
         if (fd !== null) { this.i -= String(fd).length; return null; }
         if (is("|&")) { this.i += 2; return { t: "op", v: "|&" }; }
+        if (is(";;") || is(";&") || is(";|")) { this.i += 2; return { t: "op", v: s.slice(at, at + 2) }; }
         const c = s[at];
         if (c === "|" || c === "&" || c === ";" || c === "(" || c === ")") { this.i++; return { t: "op", v: c }; }
         return null;
@@ -96,7 +113,7 @@ class Lexer {
     }
 
     word() {
-        const s = this.s, parts = [];
+        const s = this.s, parts = [], start = this.i;
         let lit = "";
         const flush = () => { if (lit) { parts.push({ k: "lit", v: lit }); lit = ""; } };
         while (this.i < s.length) {
@@ -123,6 +140,8 @@ class Lexer {
             lit += c; this.i++;
         }
         flush();
+        /* The text as it was typed, for printing a function back (functions NAME). */
+        parts.raw = s.slice(start, this.i);
         return { t: "word", parts };
     }
 
@@ -296,7 +315,7 @@ class Parser {
         const items = [];
         for (;;) {
             while (this.isOp("\n") || this.isOp(";")) this.i++;
-            if (this.done() || this.isOp(")")) break;
+            if (this.done() || this.isOp(")") || this.isOp(";;") || this.isOp(";&") || this.isOp(";|")) break;
             const word = this.bareWord();
             if (word !== null && stops.includes(word)) break;
             items.push(this.andOr());
@@ -350,6 +369,7 @@ class Parser {
 
     command() {
         if (this.done()) throw new Incomplete("command");
+        if (this.peek().t === "arith") return { type: "arith", src: this.next().src, redirs: this.redirs() };
         if (this.isOp("(")) {
             this.i++;
             const body = this.list([]);
@@ -368,6 +388,7 @@ class Parser {
         if (word === "if") return this.ifClause();
         if (word === "for") return this.forClause();
         if (word === "while" || word === "until") return this.whileClause();
+        if (word === "case") return this.caseClause();
         if (word !== null && RESERVED.has(word) && word !== "!") throw new ParseError(word);
         if (word === "function") { this.i++; return this.funcDef(this.funcName()); }
         if (word !== null && NAME.test(word) && this.t[this.i + 1] && this.t[this.i + 1].t === "op" && this.t[this.i + 1].v === "(" &&
@@ -412,8 +433,56 @@ class Parser {
         return { type: "if", clauses, orElse, redirs: this.redirs() };
     }
 
+    /** case WORD in PATTERN|PATTERN) commands ;; ... esac. ;& runs the next commands too, ;| goes on testing. */
+    caseClause() {
+        this.i++;
+        const subject = this.peek();
+        if (!subject) throw new Incomplete("case");
+        if (subject.t !== "word") throw new ParseError(this.near());
+        this.i++;
+        this.skipLines();
+        this.expect("in");
+        const clauses = [];
+        for (;;) {
+            while (this.isOp("\n") || this.isOp(";")) this.i++;
+            if (this.done()) throw new Incomplete("case");
+            if (this.wordIs("esac")) { this.i++; break; }
+            if (this.isOp("(")) this.i++;
+            const patterns = [];
+            for (;;) {
+                const tok = this.peek();
+                if (!tok) throw new Incomplete("case");
+                if (tok.t !== "word") throw new ParseError(this.near());
+                patterns.push(tok.parts);
+                this.i++;
+                if (!this.isOp("|")) break;
+                this.i++;
+            }
+            if (this.done()) throw new Incomplete("case");
+            if (!this.isOp(")")) throw new ParseError(this.near());
+            this.i++;
+            const body = this.list(["esac"]);
+            let end = ";;";
+            if (this.done()) throw new Incomplete("case");
+            if (this.isOp(";;") || this.isOp(";&") || this.isOp(";|")) end = this.next().v;
+            else if (!this.wordIs("esac")) throw new ParseError(this.near());
+            clauses.push({ patterns, body, end });
+        }
+        return { type: "case", word: subject.parts, clauses, redirs: this.redirs() };
+    }
+
     forClause() {
         this.i++;
+        if (this.peek() && this.peek().t === "arith") {
+            /* for (( start; test; step )) do ... done */
+            const src = this.next().src, parts = src.split(";");
+            if (parts.length !== 3) throw new ParseError("((");
+            while (this.isOp(";") || this.isOp("\n")) this.i++;
+            this.expect("do");
+            const body = this.list(["done"]);
+            this.expect("done");
+            return { type: "cfor", src, init: parts[0], cond: parts[1], step: parts[2], body, redirs: this.redirs() };
+        }
         const name = this.bareWord();
         if (name === null || !NAME.test(name)) { if (this.done()) throw new Incomplete("for"); throw new ParseError(this.near()); }
         this.i++;
@@ -448,10 +517,12 @@ class Parser {
             if (tok.t === "redir") { redirs.push(this.redir()); continue; }
             if (tok.t !== "word") break;
             const first = tok.parts[0];
-            const m = !words.length && first && first.k === "lit" ? /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(first.v) : null;
+            /* a } of its own ends the command, as in zsh: { echo hi } */
+            if (tok.parts.length === 1 && first.k === "lit" && first.v === "}" && (words.length || assigns.length)) break;
+            const m = !words.length && first && first.k === "lit" ? /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=/.exec(first.v) : null;
             if (m) {
                 const rest = first.v.slice(m[0].length);
-                assigns.push({ name: m[1], parts: (rest ? [{ k: "lit", v: rest }] : []).concat(tok.parts.slice(1)) });
+                assigns.push({ name: m[1], add: m[2] === "+", raw: tok.parts.raw, parts: (rest ? [{ k: "lit", v: rest }] : []).concat(tok.parts.slice(1)) });
             } else words.push(tok.parts);
             this.i++;
         }

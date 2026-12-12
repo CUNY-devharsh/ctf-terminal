@@ -1,6 +1,6 @@
 # CTF Terminal
 
-A terminal in your browser for capture the flag games and labs. It has 650 commands: every CyberChef operation, the everyday Linux commands, and tools for capture the flag work. There is nothing to install and no account.
+A terminal in your browser for capture the flag games and labs. It has 706 commands: every CyberChef operation, the everyday Linux commands, and tools for capture the flag work. There is nothing to install and no account.
 
 Open it: https://cuny-devharsh.github.io/ctf-terminal/
 
@@ -19,15 +19,18 @@ grep -o 'token=[^ ]*' samples/access.log | cut -d = -f 2- | from-base64
 for k in 1 2 3; do rot13 $k -s abc; echo; done
 ```
 
-- 650 commands. Type `commands` to list the 144 that are not CyberChef operations, and `ops` for the 506 that are.
+- 706 commands. Type `commands` to list the 200 that are not CyberChef operations, and `ops` for the 506 that are.
 - Every operation of CyberChef 11.7.0 is a command. From Base64 is `from-base64`, XOR Brute Force is `xor-brute-force`. The options have the names CyberChef shows: `rot13 --amount 5`, `xor --key utf8:secret`.
-- The Commands panel beside the terminal lists all 650 commands, with a search box and a filter by kind. A click types the command, and Help prints its help. In the terminal, `ops WORD` finds an operation, `apropos WORD` finds any command, and `man NAME` shows the help.
-- Everyday commands: `ls cd cat echo grep sort uniq cut tr sed awk head tail wc xxd strings base64 find file diff cmp dd less md5sum sha256sum shasum gunzip unzip tar zip 7z` and more. They take the switches of the GNU tools: `ls -lhS`, `grep -rn`, `sort -t , -k 2,2n`, `sed -i.bak`, `find . -mmin -10 -exec ... {} +`, `cp -rv`, `rm -i`.
+- The Commands panel beside the terminal lists all 706 commands, with a search box and a filter by kind. A click types the command, and Help prints its help. In the terminal, `commands WORD` searches all 706 by name and by what they do (`apropos WORD` and `man -k WORD` do the same), `ops WORD` searches the operations, and `man NAME` shows the help.
+- Everyday commands: `ls cd cat echo grep sort uniq cut tr sed awk head tail wc xxd od strings base64 basenc find file diff cmp comm join split csplit dd fmt pr shuf numfmt less md5sum sha256sum cksum b2sum gunzip unzip tar zip 7z timeout chown` and more. They take the switches of the GNU tools: `ls -lhS`, `grep -rn`, `sort -t , -k 2,2n`, `sed -i.bak`, `find . -mmin -10 -exec ... {} +`, `cp -rv`, `rm -i`.
 - Every everyday command has a manual page. `man ls`, `ls --help` and the Help button of the Commands panel print it: what the command does, every switch it takes, and examples that run as they stand. Tab completes long options: `ls --group` and Tab.
 - `tar -czf` and `zip -r` make archives here, so a whole folder can leave the terminal: pack it, then `download` the file.
 - Tools for capture the flag work: `xortool` guesses a repeating XOR key, `pngcheck` checks PNG chunks and finds a changed picture size, `factor` splits numbers into primes, `binwalk` and `exiftool` look inside files, `zbarimg` reads QR codes, `tesseract` reads the text in a picture, `hashid` names a hash, `ndisasm` turns x86 machine code into assembly, `readelf` shows the parts of a Linux program file.
-- A shell with pipes, redirection, variables, `$(command)`, arithmetic on numbers of any size, loops, `if`, functions, history and Tab completion.
-- Files stay in the browser and are there on the next visit. Send a file in with the toolbar, a drop on the terminal, or `upload`. Get one back with the toolbar or `download FILE`. Edit one with `edit FILE`.
+- `awk` is a full awk: patterns and actions, variables and arrays, `printf`, functions of your own, `getline`, and pipes to and from commands of the terminal, so an awk program can call an operation. It has the additions of gawk such as `gensub`, `strftime` and `asort`.
+- A shell that follows zsh, the shell of Kali: pipes, redirection, variables, `$(command)`, arithmetic on whole numbers of any size and on decimal numbers, `if`, `case`, `for`, `while`, `for ((i=0; i<3; i++))`, `(( ))`, functions with local variables, `typeset`, `getopts`, `trap`, `pushd` and `popd`, history and Tab completion.
+- Files stay in the browser and are there on the next visit. Send a file in with the toolbar, a drop on the terminal, or `upload` (`upload -r` for a folder). Get one back with the toolbar or `download FILE`; `download FOLDER` saves a folder as a zip file. `scp FILE computer:` and `scp computer: .` do the same in the words of scp, where `computer:` is the computer you sit at. Edit a file with `edit FILE`.
+- Files have an owner and a group. `ls -l`, `stat` and `find -user` show them, and `sudo chown` and `chgrp` change them.
+- The Full screen button, Alt+Enter (Option+Enter on a Mac), or `?full=1` at the end of the address give the terminal the whole window.
 - `recipe` shows your last commands as a CyberChef recipe. The CyberChef page button opens that recipe and its input in CyberChef, which is part of the site. `chef -r 'RECIPE'` runs a recipe saved from CyberChef.
 - Tables and pictures that an operation makes show in the viewer beside the terminal.
 
@@ -54,6 +57,8 @@ The page loads its own files and nothing else. Files and commands stay on your c
 ```
 docs/                 the page: index.html, two style sheets, and app/
 docs/app/             the terminal, in plain JavaScript modules. No build step.
+                      shell.js, shell-parse.js and shell-more.js are the shell.
+                      cmds-core.js and cmds-more.js are the everyday commands, awk*.js is awk.
                       manual.js and man-*.js are the manual pages of the everyday commands.
 tools/versions.env    the exact outside files the site is built from
 tools/build-site.sh   builds the site into a folder
@@ -78,11 +83,15 @@ Then open http://localhost:8000/ctf-terminal/ . The build needs bash, curl, unzi
 
 To move to a newer CyberChef, change the version, the file name and the SHA-256 in `tools/versions.env`, then build and run the tests.
 
+The everyday commands are written for this terminal. The commands in `cmds-more.js` (`od`, `pr`, `fmt`, `numfmt`, `split` and the others that GNU coreutils has) were written from the manuals of those programs and from what the programs print; no code of coreutils is in them. The random numbers of `awk` follow the method of gawk, so that `srand(1); rand()` gives the same numbers as on Linux.
+
 ## Tests
 
 ```
 node tools/test/shell.test.mjs
+node tools/test/awk.test.mjs
 node tools/test/extra.test.mjs
+node tools/test/more.test.mjs
 node tools/test/gnu.test.mjs
 node tools/test/manual.test.mjs
 node tools/test/chef-ops.test.mjs SITE/cyberchef/OperationConfig.json SITE/cyberchef/Categories.json
@@ -90,12 +99,14 @@ node tools/test/browser.test.mjs SITE
 node tools/test/gui-defaults.test.mjs SITE
 ```
 
-- `shell.test.mjs`: the shell and the everyday commands, 205 checks. 64 of them are `ls` with its switches.
+- `shell.test.mjs`: the shell and the everyday commands, 260 checks. 64 of them are `ls` with its switches.
+- `awk.test.mjs`: awk, 206 checks.
 - `extra.test.mjs`: the terminal's own tools for capture the flag work, 41 checks.
-- `gnu.test.mjs`: 485 command lines of the everyday commands (`cat nl head tail wc grep sort uniq cut tr fold paste seq printf sed find xargs cp mv rm mkdir touch chmod stat du date` and more). The expected output of each line is in `gnu-cases.json`, and every one of them is also what bash with the GNU tools printed for the same files when that file was made (GNU coreutils 9.4, grep 3.11, sed 4.9, findutils 4.9.0). `node tools/gnu-compare.mjs` makes the file again on a Linux system from the lines in `tools/test/gnu-lines/`, and prints the lines on which the terminal and the GNU tools differ.
-- `manual.test.mjs`: the manual pages against the code, 2,233 checks. Every everyday command has a page. Every switch the code accepts is on the page, every switch on the page is accepted, and the examples run.
+- `more.test.mjs`: what cannot be compared with Linux line by line, 84 checks: who owns a file, who is logged in, commands that run until Ctrl+C, time limits, names made by chance, and the checksums that CyberChef works out.
+- `gnu.test.mjs`: 1,157 command lines of the everyday commands and of the shell. The expected output of each line is in `gnu-cases.json`, and every one of them is also what the real programs printed for the same files when that file was made: bash with GNU coreutils 9.4, grep 3.11, sed 4.9, findutils 4.9.0 and gawk 5.2.1, and zsh 5.9 for the lines about the shell itself. `node tools/gnu-compare.mjs` makes the file again on a Linux system from the lines in `tools/test/gnu-lines/`, and prints the lines on which the terminal and the real programs differ.
+- `manual.test.mjs`: the manual pages against the code, 3,725 checks. Every everyday command has a page. Every switch the code accepts is on the page, every switch on the page is accepted, and the examples run.
 - `chef-ops.test.mjs`: every operation gets a command name, option names, starting values and a help page, 52 checks.
-- `browser.test.mjs`: the built site in Chrome. The count of 650 commands, known answers, every operation run once as a command, the manual pages and their examples, archives made with `tar` and `zip` and unpacked again, and the page used the way a person uses it: typing, Tab, Ctrl+C, the panel, the editor, the viewer, files in and out, a reload.
+- `browser.test.mjs`: the built site in Chrome. The count of 706 commands, known answers, every operation run once as a command, the manual pages and their examples, the search in the terminal and in the panel, archives made with `tar` and `zip` and unpacked again, and the page used the way a person uses it: typing, Tab, Ctrl+C, the panel, the editor, the viewer, full screen, files in and out with the buttons and with `scp`, a reload.
 - `gui-defaults.test.mjs`: asks the CyberChef page for the starting option values of every operation and compares them with the terminal's.
 
 The browser tests use the Chrome on the computer through `playwright-core`. Install the test tools with `npm ci` in `tools/`. Both browser tests also take a web address in place of the folder, to test the published site:
@@ -106,30 +117,37 @@ node tools/test/browser.test.mjs https://cuny-devharsh.github.io/ctf-terminal/
 
 ## What was tested
 
-On December 10, 2026, in headless Chrome 153 on Linux, on a fresh build of the site:
+On December 12, 2026, in headless Chrome 153 on Linux, on a fresh build of the site:
 
 - The terminal was ready about one second after the page opened.
-- `browser.test.mjs` passed all 186 checks. Among them: the Commands panel lists each of the 650 commands once, with a description and a Help button; all 144 everyday commands have a manual page; the examples of the pages run.
-- Every operation ran once as a command with its starting options, on up to 12 sample inputs: plain text, hex, Base64, a number, JSON, a web address, an IP range, a date, a PNG image, and gzip, zip and tar files. Of the 504 operations run, at least 384 gave a result. The others need a key, a crib or a special input, and each said so. None hung, and none failed because the site lacked a file. The two operations that contact a web address, HTTP request and DNS over HTTPS, were not run.
+- `browser.test.mjs` passed all 224 checks. Among them: the Commands panel lists each of the 706 commands once, with a description and a Help button; the search box of the panel and `commands WORD` find the same commands; all 200 everyday commands have a manual page; the examples of the pages run.
+- Every operation ran once as a command with its starting options, on up to 12 sample inputs: plain text, hex, Base64, a number, JSON, a web address, an IP range, a date, a PNG image, and gzip, zip and tar files. Of the 504 operations run, 386 gave a result. The others need a key, a crib or a special input, and each said so. None hung, and none failed because the site lacked a file. The two operations that contact a web address, HTTP request and DNS over HTTPS, were not run.
 - The operations that load files while they run were checked on their own: Optical Character Recognition read the words in a picture, Add Text To Image drew on one, and Generate RSA Key Pair made a key.
 - `gui-defaults.test.mjs` compared 1,294 starting option values of the 506 operations with the CyberChef page. 1,292 are the same. The other two are faults of the CyberChef 11.7.0 page itself, which shows `undefined` in Rison Decode and `[object Object]` in Automated Validation Test Op. The terminal uses the values that were meant.
-- The everyday commands were compared with the GNU tools on the same files. `ls` gave the same output as GNU ls 9.4 for 187 of 215 combinations of switches; the others differ for reasons that belong to this file system: it keeps one time for each file, it has one owner, and the order of `ls -U` is the order in which the files were made. An archive made by `tar` here was listed and unpacked by GNU tar, a zip made here was read by `unzip`, and an archive of GNU tar was unpacked here.
+- The everyday commands were compared with the real programs on the same files, line by line: 1,166 command lines, of which 1,157 printed the same and ended with the same status. That is all 385 lines of `awk` against gawk 5.2.1, all 121 lines about the shell against zsh 5.9, all 82 lines of `sed`, and all 163 lines of the commands that came last (`od`, `pr`, `fmt`, `numfmt`, `split`, `csplit`, `join`, `comm`, `expr`, `basenc`, `cksum`, `b2sum`, `shuf`, `timeout` and the rest). Of the nine lines that differ, two show the simpler color codes of `grep --color`, one is `sort -m`, one is the order in which `rm -rv` names files, one is a form of date that `date -d` does not read, one counts files newer than another on a file system that keeps one time for each file, and three print something of the test machine itself: its user, and a program it lacks.
+- `pr`, `fmt`, `od`, `numfmt`, `expand` and `unexpand` were also run on 19,000 inputs made by chance, with the same output as the real programs on every one.
+- On December 10, 2026, `ls` gave the same output as GNU ls 9.4 for 187 of 215 combinations of switches; the others differ for reasons that belong to this file system: it keeps one time for each file, and the order of `ls -U` is the order in which the files were made. An archive made by `tar` here was listed and unpacked by GNU tar, a zip made here was read by `unzip`, and an archive of GNU tar was unpacked here.
 
 The workflow runs the same tests in Chrome on GitHub's machine before it publishes. A run takes two to four minutes. The browser tests can also be pointed at the published site, as shown above.
 
 ## Where the everyday commands differ from Linux
 
-- The file system has folders and plain files. There are no links, no devices such as `/dev/urandom`, one owner (`kali`) and one time for each file. `/dev/null` works after `>` and `<`, not as a file name.
-- `awk` knows patterns and `print`, not sums or `printf`. `sed` knows `s d p q y a i c =`, blocks in braces and the hold space, not `n`, `N` or branches.
+- The file system has folders and plain files. There are no links, no devices such as `/dev/urandom`, and one time for each file. `/dev/null` works after `>` and `<`, not as a file name. The owner and group of a file are kept as names: they show in `ls -l` and can be changed, but they do not lock anyone out of a file. The users are `kali` and `root`.
+- `awk` handles text byte by byte, as gawk does in the C locale: `length("é")` is 2. It has no arrays of arrays, no two-way pipes and no `@include`. Its commands (`system()`, pipes) are commands of this terminal. `sed` knows `s d p q y a i c =`, blocks in braces and the hold space, not `n`, `N` or branches.
+- The shell follows zsh, but a variable holds one text: there are no arrays.
+- A pipe hands on its text when the command before it has ended. So a command that never ends, such as `yes`, writes about one megabyte into a pipe and stops; on the screen it runs until Ctrl+C.
+- `link` and `ln` say that there are no links. `scp` reaches only the computer you sit at. `timeout` stops a command with any signal in the same way.
 - `curl` and `wget` reach only the websites that let a web page read them.
-- `date -d` and `touch -d` know dates such as `2024-01-15 10:30`, `@1700000000`, `yesterday` and `3 days ago`, not every form GNU date reads. `grep --color` marks matches with simpler color codes. `sort -m` sorts its input again.
+- `date -d` and `touch -d` know dates such as `2024-01-15 10:30`, `@1700000000`, `yesterday` and `3 days ago`, not every form GNU date reads. `grep --color` marks matches with simpler color codes. `sort -m` sorts its input again. `rm -rv` and `find` name the files of a folder in the order of the alphabet, not in the order of the disk.
+- The checksums MD5, SHA and SM3 of `cksum -a` are worked out by CyberChef. `cksum` without `-a`, `sum` and `b2sum` are worked out by the terminal itself.
+- `tsort` may name the circles of its input in another order than the real one when there are several. `fmt` follows the rules of the real one and gave the same line breaks on every text it was tried on, but it is another program, so a rare paragraph may break at another word.
 - A switch that cannot change anything here is still accepted, and the manual page of the command lists it under "accepted, with no effect here" with the reason.
 
 Not tested: Firefox, Safari, phones (only the layout at phone width was checked), and screen readers.
 
 ## Known limits
 
-- Twelve operations share a name with an everyday command. The operation is then the command `chef-NAME`: `chef-diff`, `chef-gunzip`, `chef-gzip`, `chef-head`, `chef-return`, `chef-sleep`, `chef-sort`, `chef-strings`, `chef-tail`, `chef-tar`, `chef-unzip`, `chef-zip`.
+- Fourteen operations share a name with an everyday command. The operation is then the command `chef-NAME`: `chef-diff`, `chef-gunzip`, `chef-gzip`, `chef-head`, `chef-return`, `chef-sleep`, `chef-sort`, `chef-split`, `chef-strings`, `chef-sum`, `chef-tail`, `chef-tar`, `chef-unzip`, `chef-zip`.
 - Some commands carry the names of well-known programs, such as `xortool`, `pngcheck`, `binwalk`, `exiftool`, `zbarimg`, `tesseract`, `7z`, `ndisasm` and `readelf`, so that students find them. They are small tools written for this terminal, or they hand the work to a CyberChef operation. They are not those programs, they share no code with them, and they know only a few of their options.
 - `factor` gives up after ten seconds on a number whose prime factors are all large, and says what is left.
 - CyberChef turns a text result into bytes by its own rule: one byte for each letter when all letters fit in one byte, UTF-8 otherwise. The screen shows both the right way. A file made with `>` holds the bytes CyberChef gave.

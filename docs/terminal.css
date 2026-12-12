@@ -69,6 +69,21 @@
 .op-sum { font-size: 0.84rem; color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .op-help { flex: none; font: inherit; font-size: 0.84rem; font-weight: 600; color: var(--action); background: transparent; border: 0; border-left: 1px solid #e3e8f2; padding: 0 0.7rem; cursor: pointer; }
 
+/* Full screen: the terminal takes the whole window. The page header, the introduction and the text below step aside;
+   the row of buttons stays, smaller, so that there is always a way back. */
+body.full { overflow: hidden; }
+body.full .top, body.full .vm-head, body.full .vm-about, body.full .vm-small, body.full .skip { display: none; }
+body.full .vm-main { width: 100%; max-width: none; margin: 0; padding: 0.45rem 0.6rem 0.5rem; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+body.full .vm-bar { margin-bottom: 0.4rem; flex: none; }
+body.full .vm-status { font-size: 0.92rem; }
+body.full .vm-controls { gap: 0.35rem; }
+body.full .vm-controls button, body.full .vm-controls a.button { padding: 0.2rem 0.6rem; font-size: 0.9rem; border-width: 1px; }
+body.full .work { flex: 1; min-height: 0; height: auto; }
+body.full .vm-screen { border-radius: 6px; box-shadow: none; }
+body.full .vm-note { min-height: 0; margin: 0.3rem 0 0; flex: none; }
+body.full .vm-note:empty { display: none; }
+.vm-controls button[aria-pressed="true"] { background: #e4e9f3; border-color: var(--ink-soft); }
+
 .vm-note { min-height: 1.5rem; margin: 0.6rem 0 0; color: var(--ink-soft); }
 .vm-note.bad { color: #8c1d18; font-weight: 600; }
 .vm-small { font-size: 0.92rem; color: var(--ink-soft); max-width: 56rem; margin: 0.2rem 0 0; }
@@ -94,4 +109,8 @@ dialog input[type="text"] { font: inherit; font-family: var(--mono); width: 100%
   .work { grid-template-columns: minmax(0, 1fr); height: auto; }
   .vm-screen { height: 62vh; min-height: 18rem; }
   .panel { height: 26rem; }
+  body.full .work { display: flex; flex-direction: column; }
+  body.full .vm-screen { flex: 1; height: auto; min-height: 8rem; }
+  body.full .panel { flex: none; height: 42vh; }
+  body.full .work.panel-closed .panel { display: none; }
 }

@@ -116,7 +116,7 @@ const answers = [
 ];
 for (const [source, want] of answers) check(source, await out(source), want);
 
-/* ------------------------------------------------ 650 commands in all */
+/* ------------------------------------------------ 706 commands in all */
 {
     const counts = await page.evaluate(() => {
         const { sh, registry } = window.ctf;
@@ -124,11 +124,33 @@ for (const [source, want] of answers) check(source, await out(source), want);
         for (const cmd of sh.commands.values()) groups[cmd.group] = (groups[cmd.group] || 0) + 1;
         return { all: sh.commands.size, operations: groups.chef, everyOperationIsACommand: registry.list.every((op) => sh.commands.get(op.command) && sh.commands.get(op.command).op === op.name), renamed: registry.list.filter((op) => op.command !== op.slug).map((op) => op.command) };
     });
-    check("the terminal has 650 commands", counts.all, 650);
+    check("the terminal has 706 commands", counts.all, 706);
     check("506 of them are the CyberChef operations", [counts.operations, counts.everyOperationIsACommand], [506, true]);
-    check("operations that share a name are chef-NAME", counts.renamed, ["chef-diff", "chef-gunzip", "chef-gzip", "chef-head", "chef-return", "chef-sleep", "chef-sort", "chef-strings", "chef-tail", "chef-tar", "chef-unzip", "chef-zip"]);
-    check("the banner says so", await page.evaluate(() => window.ctf.screen()), /650 commands in your browser\. 506 of them are the operations of CyberChef/);
-    check("commands says so", await out("commands | tail -1"), "These are 144 commands. With the 506 CyberChef operations, this terminal has 650 commands. List the operations with: ops\n");
+    check("operations that share a name are chef-NAME", counts.renamed, ["chef-diff", "chef-gunzip", "chef-gzip", "chef-head", "chef-return", "chef-sleep", "chef-sort", "chef-split", "chef-strings", "chef-sum", "chef-tail", "chef-tar", "chef-unzip", "chef-zip"]);
+    check("the banner says so", await page.evaluate(() => window.ctf.screen()), /706 commands in your browser\. 506 of them are the operations of CyberChef/);
+    check("commands says so", await out("commands | tail -2"), "These are 200 commands. With the 506 CyberChef operations, this terminal has 706 commands.\nSearch all of them with: commands WORD    List all of them with: commands -a    List the operations with: ops\n");
+}
+
+/* ------------- searching all commands from the terminal, and what came with the 706 */
+{
+    check("commands WORD finds everyday commands and operations", await out("commands shuf"), /^With shuf in the name: 2\n  shuf +\S.*\n  shuffle +\S.*\n\n2 of 706 commands\. Read about one with: man NAME\n$/);
+    check("commands -n names every command once", await out("commands -n | wc -l; commands -n | sort -u | wc -l"), "706\n706\n");
+    check("apropos and man -k search the same list", await out('[ "$(apropos base64)" = "$(commands base64)" ] && [ "$(man -k base64)" = "$(commands base64)" ] && echo same; commands base64 | tail -1'), "same\n19 of 706 commands. Read about one with: man NAME\n");
+    check("split and sum are the Linux commands", await out("cd ~; seq 5 | split -l 2 - piece.; ls piece.*; printf abc | sum; rm piece.*"), "piece.aa\npiece.ab\npiece.ac\n16556     1\n");
+    check("the operations of the same name are chef-split and chef-sum", await out("printf '1\\n2\\n3' | chef-sum; echo; echo a,b | chef-split"), "6\na\nb\n");
+    check("their pages say so", await out("man split | tail -1; man sum | tail -1"), "CyberChef also has an operation with this name. It is the command chef-split. Its help: man chef-split\nCyberChef also has an operation with this name. It is the command chef-sum. Its help: man chef-sum\n");
+    check("cksum takes MD5, SHA and SM3 from CyberChef", await out("printf abc | cksum -a sha256; printf abc | cksum -a md5 --untagged; printf abc | cksum -a sm3; printf abc | cksum -a sha1 --base64"),
+        "SHA256 (-) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n900150983cd24fb0d6963f7d28e17f72  -\nSM3 (-) = 66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0\nSHA1 (-) = qZk+NkcGgWq6PiVxeFDCbJzQ2J0=\n");
+    check("cksum checks a list of such sums", await out("printf abc > c.txt; cksum -a sha512 c.txt > c.sum; cksum -c c.sum; echo x >> c.txt; cksum -c c.sum 2>/dev/null; echo $?; rm c.txt c.sum"), "c.txt: OK\nc.txt: FAILED\n1\n");
+    check("the sums agree with the commands that were here before", await out("printf abc | cksum -a sha256 --untagged; printf abc | sha256sum; printf abc | cksum -a blake2b --untagged | cut -c1-16; printf abc | b2sum | cut -c1-16"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\nba80a53f981c4d0d\nba80a53f981c4d0d\n");
+    check("timeout stops a command in the page", await out("timeout 0.2 sleep 5; echo $?"), "124\n");
+    check("awk reads what an operation wrote", await out("echo aGVsbG8gd29ybGQ= | from-base64 | awk '{ print toupper($2), length($0) }'"), "WORLD 11\n");
+    check("awk runs operations as commands of its own", await out("awk 'BEGIN { \"echo -n hi | to-hex --delimiter none\" | getline x; print x; print \"abc\" | \"rot13\"; close(\"rot13\") }'"), "6869\nnop\n");
+    check("the shell words of zsh", await out("typeset -i n=5; n=n*2; echo $n; case abc in a*) echo starts with a;; esac; for ((i=0;i<3;i++)); do printf $i; done; echo; print -l x y | wc -l; whence -w ls; f() { local v=in; echo $v; }; v=out; f; echo $v"), "10\nstarts with a\n012\n2\nls: command\nin\nout\n");
+    check("who is here", await out("who | cut -d' ' -f1; logname; users; groups; sudo logname"), "kali\nkali\nkali\nkali sudo\nkali\n");
+    check("files have owners", await out("cd ~; touch own.txt; sudo chown root:sudo own.txt; ls -l own.txt | cut -d' ' -f3,4; find . -maxdepth 1 -user root; rm own.txt"), "root sudo\n./own.txt\n");
+    check("long lists do not stop the page", await out("seq 200000 | sort -n | tail -1; seq 200000 | wc -l; seq -w 1 200000 | tail -1"), "200000\n200000\n200000\n");
 }
 
 /* a picture with words on it, for the commands that read pictures */
@@ -199,7 +221,7 @@ for (const [source, want] of more) check(source, await out(source), want);
         }
         return { count: everyday.length, pages: Object.keys(manual.PAGES).length, missing: everyday.filter((name) => !manual.pageOf(name)), extra: Object.keys(manual.PAGES).filter((name) => !everyday.includes(name)), wrong };
     }, NEED_CHEF);
-    check("every everyday command has a manual page, and every page a command", [report.count, report.pages, report.missing, report.extra], [144, 144, [], []]);
+    check("every everyday command has a manual page, and every page a command", [report.count, report.pages, report.missing, report.extra], [200, 200, [], []]);
     check("the switches of the commands and of their pages are the same", report.wrong, []);
 
     check("ls --help prints the page of ls", await out("ls --help | head -6"), "NAME\n    ls - list files and folders\n\nUSAGE\n    ls [OPTION]... [FILE]...\n\n");
@@ -395,6 +417,18 @@ await page.keyboard.press("Enter");
 check("Up recalls a command", (await waitScreen(/sleep 30\n[\s\S]*sleep 30/, 3000)).match(/sleep 30/g).length >= 2, true);
 await page.waitForTimeout(300);
 await page.keyboard.press("Control+c");
+/* commands that run until Ctrl+C, and the terminal by its name */
+await type("clear\n");
+await type("yes ctf\n");
+await page.waitForTimeout(600);
+await page.keyboard.press("Control+c");
+await type("echo after-yes\n");
+check("yes runs until Ctrl+C", await waitScreen(/after-yes\n/, 5000), /ctf\nctf\n[\s\S]*after-yes\n/);
+await type("clear\n");
+await type("tty; who | cut -c1-14\n");
+check("the keyboard is a terminal", await waitScreen(/pts\/0\n┌/, 5000), /\/dev\/pts\/0\nkali     pts\/0\n/);
+await type("timeout 0.3 sleep 30; echo status $?\n");
+check("timeout ends a command that takes too long", await waitScreen(/status \d+\n/, 8000), /\nstatus 124\n/);
 await type("clear\n");
 await type("from-base64\n");
 check("an operation typed alone says there was no input", await waitScreen(/There was no input/), /from-base64\nThere was no input\. Give some with -s 'TEXT'/);
@@ -409,30 +443,37 @@ await type("printf '\\x00\\x01\\x02binary' \n");
 check("binary output is shown as a dump", await waitScreen(/binary data, 9 bytes/), /binary data, 9 bytes[\s\S]*00 01 02 62 69/);
 await type("clear\n");
 
-/* the Commands panel: all 650 commands, each one once */
+/* the Commands panel: all 706 commands, each one once */
 await page.click("#tab-ops");
-check("the panel lists all 650 commands", await page.textContent("#op-count"), "650 of 650 commands");
+check("the panel lists all 706 commands", await page.textContent("#op-count"), "706 of 706 commands");
 {
     const listed = await page.evaluate(() => {
         const shown = [...document.querySelectorAll("#op-list .op-use")].map((el) => el.dataset.cmd);
         const all = [...window.ctf.sh.commands.keys()];
         return { shown: shown.length, unique: new Set(shown).size, missing: all.filter((name) => !shown.includes(name)), extra: shown.filter((name) => !all.includes(name)), helps: document.querySelectorAll("#op-list .op-help").length, noText: [...document.querySelectorAll("#op-list .op-sum")].filter((el) => el.textContent.trim() === "").length, first: shown.slice(0, 3), last: shown.slice(-4) };
     });
-    check("each command is listed once, with help and a description", [listed.shown, listed.unique, listed.missing, listed.extra, listed.helps, listed.noText], [650, 650, [], [], 650, 0]);
+    check("each command is listed once, with help and a description", [listed.shown, listed.unique, listed.missing, listed.extra, listed.helps, listed.noText], [706, 706, [], [], 706, 0]);
     check("the list is in the order of the alphabet, signs last", [listed.first, listed.last], [["7z", "a1z26-cipher-decode", "a1z26-cipher-encode"], [".", ":", "[", "[["]]);
-    check("the kinds to choose from", await page.evaluate(() => [...document.querySelectorAll("#op-category option")].map((el) => el.textContent).filter((text) => /^All |^The shell$|^Familiar tools$|^Hashing$/.test(text))), ["All 650 commands", "All 506 operations", "Hashing", "All 144 other commands", "The shell", "Familiar tools"]);
+    check("the kinds to choose from", await page.evaluate(() => [...document.querySelectorAll("#op-category option")].map((el) => el.textContent).filter((text) => /^All |^The shell$|^Familiar tools$|^Hashing$/.test(text))), ["All 706 commands", "All 506 operations", "Hashing", "All 200 other commands", "The shell", "Familiar tools"]);
 }
 await page.selectOption("#op-category", "kind:operation");
-check("only the operations", await page.textContent("#op-count"), "506 of 650 commands");
+check("only the operations", await page.textContent("#op-count"), "506 of 706 commands");
 await page.selectOption("#op-category", "kind:command");
-check("only the other commands", await page.textContent("#op-count"), "144 of 650 commands");
+check("only the other commands", await page.textContent("#op-count"), "200 of 706 commands");
 await page.selectOption("#op-category", "group:shell");
-check("only the shell", await page.textContent("#op-count"), "33 of 650 commands");
+check("only the shell", await page.textContent("#op-count"), "54 of 706 commands");
 await page.selectOption("#op-category", "");
 await page.fill("#op-search", "grep");
 check("the search finds everyday commands", await page.evaluate(() => [...document.querySelectorAll("#op-list .op-use")].slice(0, 2).map((el) => el.dataset.cmd)), ["grep", "zgrep"]);
 await page.fill("#op-search", "no-such-thing-here");
-check("the search says when nothing fits", await page.textContent("#op-count"), "0 of 650 commands. Try another word.");
+check("the search says when nothing fits", await page.textContent("#op-count"), "0 of 706 commands. Try another word.");
+/* the search box and the command commands give the same answer */
+for (const word of ["base64", "shuf", "sum", "tab"]) {
+    await page.fill("#op-search", word);
+    const inPanel = await page.evaluate(() => ({ count: document.getElementById("op-count").textContent, names: [...document.querySelectorAll("#op-list .op-use")].map((el) => el.dataset.cmd).sort() }));
+    const inTerminal = await page.evaluate(async (w) => { const r = await window.ctf.run("commands -n " + w); return r.out.split("\n").filter(Boolean).sort(); }, word);
+    check(`the panel and commands ${word} find the same commands`, [inPanel.names, inPanel.count], [inTerminal, `${inTerminal.length} of 706 commands`]);
+}
 await page.fill("#op-search", "xortool");
 await page.click("#op-list .op-use");
 await type("-h\n");
@@ -440,7 +481,7 @@ check("a click types an everyday command", await waitScreen(/xortool -h\n/), /\$
 await page.click("#op-list .op-help");
 check("Help works for an everyday command", await waitScreen(/man xortool\n/), /man xortool\n[\s\S]*guess the length and the bytes of a repeating XOR key/);
 await page.fill("#op-search", "rot13");
-check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 650 commands$/);
+check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 706 commands$/);
 await page.click("#op-list .op-use");
 await type("-s Uryyb\n");
 check("a click types the command", await waitScreen(/rot13 -s Uryyb\nHello/), /rot13 -s Uryyb\nHello/);
@@ -448,7 +489,7 @@ await page.click("#op-list .op-help");
 check("Help prints the manual", await waitScreen(/CyberChef operation, in /), /ROT13\n\s+CyberChef operation/);
 await page.selectOption("#op-category", "Hashing");
 await page.fill("#op-search", "");
-check("a category narrows the list", await page.textContent("#op-count"), /^\d\d of 650 commands$/);
+check("a category narrows the list", await page.textContent("#op-count"), /^\d\d of 706 commands$/);
 await shot("2-panel");
 
 /* editor, viewer, CyberChef link */
@@ -492,6 +533,57 @@ check("the CyberChef link carries the recipe", link, /CyberChef_v[\d.]+\.html#re
     check("Send a file", await out("from-base64 < from-computer.txt"), "sent from the computer");
     const [download] = await Promise.all([page.waitForEvent("download"), run("download notes.txt")]);
     check("download", download.suggestedFilename(), "notes.txt");
+    const [folder] = await Promise.all([page.waitForEvent("download"), run("download samples")]);
+    check("download of a folder gives a zip file", folder.suggestedFilename(), "samples.zip");
+}
+
+/* scp: between the terminal and the computer it runs on */
+{
+    const [sent, said] = await Promise.all([page.waitForEvent("download"), run("cd ~; scp notes.txt computer:")]);
+    check("scp FILE computer: saves the file on the computer", [sent.suggestedFilename(), said.status, /^notes\.txt +100% +\d+ +in your downloads\n$/.test(said.out)], ["notes.txt", 0, true]);
+    const [renamed] = await Promise.all([page.waitForEvent("download"), run("scp notes.txt computer:Desktop/mine.txt")]);
+    check("scp FILE computer:NAME gives it that name", renamed.suggestedFilename(), "mine.txt");
+    const [zipped, saidZip] = await Promise.all([page.waitForEvent("download"), run("scp -r samples computer:")]);
+    check("scp -r FOLDER computer: saves a zip file", [zipped.suggestedFilename(), /as a zip file/.test(saidZip.out)], ["samples.zip", true]);
+    check("scp of a folder asks for -r", (await run("scp samples computer:")).err, "scp: samples is a folder. Add -r to send it with all that is in it.\n");
+    /* the browser opens its file chooser only for a key press or a click of a person, so this command is typed */
+    await page.click("#terminal");
+    await type("clear\n");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), type("mkdir -p inbox; scp computer:report.txt inbox\n")]);
+    await chooser.setFiles([{ name: "report.txt", mimeType: "text/plain", buffer: Buffer.from("from the computer by scp\n") }, { name: "data.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) }]);
+    check("scp computer: FOLDER brings files in", [/report\.txt +100% +\d+/.test(await waitScreen(/data\.bin +100%/, 8000)), await out("cat inbox/report.txt; wc -c < inbox/data.bin")], [true, "from the computer by scp\n4\n"]);
+    const far = await run("scp kali@10.0.0.5:/etc/passwd .");
+    check("scp says why it cannot reach another machine", [far.status, far.err.split("\n")[0]], [255, "scp: cannot reach kali@10.0.0.5: a web page cannot open a connection to another machine, so there is no SSH here."]);
+    check("scp between two paths of the terminal copies", await out("scp notes.txt inbox/copy.txt; cat inbox/copy.txt | head -1; rm -r inbox"), "first note\n");
+}
+
+/* full screen: the button, Alt+Enter, and ?full in the address */
+{
+    const state = () => page.evaluate(() => ({ full: document.body.classList.contains("full"), button: document.getElementById("btn-full").textContent, pressed: document.getElementById("btn-full").getAttribute("aria-pressed"), address: new URLSearchParams(location.search).has("full"), panelClosed: document.getElementById("work").classList.contains("panel-closed") }));
+    const widthOf = () => page.evaluate(() => document.getElementById("terminal").getBoundingClientRect().width);
+    const before = await widthOf();
+    await page.click("#btn-full");
+    await page.waitForTimeout(300);
+    const on = await state();
+    check("the button switches full screen on", [on.full, on.button, on.pressed, on.address, on.panelClosed], [true, "Leave full screen", "true", true, true]);
+    check("the terminal is wider then", (await widthOf()) > before + 100, true);
+    check("commands still run in full screen", await out("echo full-$((1+1))"), "full-2\n");
+    await page.click("#btn-full");
+    await page.waitForTimeout(300);
+    const off = await state();
+    check("and off again, with the panel back", [off.full, off.button, off.pressed, off.address, off.panelClosed], [false, "Full screen", "false", false, false]);
+    await page.click("#terminal");
+    await page.keyboard.press("Alt+Enter");
+    await page.waitForTimeout(300);
+    check("Alt+Enter switches it on", (await state()).full, true);
+    await page.keyboard.press("Alt+Enter");
+    await page.waitForTimeout(300);
+    check("Alt+Enter switches it off", (await state()).full, false);
+    const second = await context.newPage();
+    await second.goto(base + "?full=1");
+    await second.waitForFunction(() => window.ctf && window.ctf.ready, null, { timeout: 90000 });
+    check("?full=1 in the address opens the page in full screen", await second.evaluate(() => [document.body.classList.contains("full"), document.getElementById("btn-full").textContent]), [true, "Leave full screen"]);
+    await second.close();
 }
 
 /* Get a file: the button asks for a path and downloads the file */

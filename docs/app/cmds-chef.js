@@ -18,6 +18,41 @@ const printable = (text) => text.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ".").repla
 /** The kinds of command that are not CyberChef operations, with the title of each kind. */
 export const GROUPS = [["shell", "The shell"], ["files", "Files"], ["text", "Text"], ["bytes", "Bytes"], ["wrappers", "Familiar tools"], ["chef-tools", "Help and recipes"], ["page", "This page"], ["system", "System"]];
 
+/**
+ * Every command of the terminal as one entry, in the order of the alphabet: the CyberChef operations and all the others.
+ * The Commands panel and the command "commands" both list and search these, so they always agree.
+ */
+export function commandEntries(sh, registry) {
+    const titles = new Map(GROUPS);
+    const entries = [];
+    for (const op of registry.list) {
+        entries.push({ title: op.name, command: op.command || op.slug, summary: op.summary, more: op.description.toLowerCase(), operation: true, kind: "CyberChef operation", tags: op.categories.map((name) => "cat:" + name) });
+    }
+    for (const cmd of sh.commands.values()) {
+        if (cmd.group === "chef") continue;
+        const summary = cmd.summary ? cmd.summary[0].toUpperCase() + cmd.summary.slice(1) : "";
+        const page = sh.pageOf ? sh.pageOf(cmd.name) : null;
+        entries.push({ title: cmd.name, command: cmd.name, summary, more: page ? `${page.does || ""} ${page.about || ""}`.toLowerCase() : "", operation: false, kind: titles.get(cmd.group) || "Other", tags: ["group:" + cmd.group] });
+    }
+    /* The few names that are signs, such as [ and :, come last. */
+    const key = (entry) => (/^[a-z0-9]/i.test(entry.title) ? "0" : "1") + entry.title.toLowerCase();
+    entries.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    return entries;
+}
+
+/**
+ * The entries that have every word: in the name, in the one-line description or in the longer text.
+ * Those with every word in the name come first; named counts them.
+ */
+export function searchEntries(entries, text, chosen = () => true) {
+    const words = String(text).toLowerCase().split(/\s+/).filter(Boolean);
+    const inName = (entry, word) => entry.title.toLowerCase().includes(word) || entry.command.includes(word);
+    const hits = entries.filter((entry) => chosen(entry) && words.every((word) => inName(entry, word) || entry.summary.toLowerCase().includes(word) || entry.more.includes(word)));
+    if (!words.length) return { hits, named: hits.length };
+    const first = hits.filter((entry) => words.every((word) => inName(entry, word)));
+    return { hits: [...first, ...hits.filter((entry) => !first.includes(entry))], named: first.length };
+}
+
 export const HELP = `This terminal runs in your browser. Your files and commands stay on this computer.
 
 It has two kinds of commands.
@@ -31,8 +66,8 @@ It has two kinds of commands.
 2. Every CyberChef operation, as a command. From Base64 is from-base64,
    XOR Brute Force is xor-brute-force, AES Decrypt is aes-decrypt.
 
+Find any command       commands WORD     commands -a     or the Commands panel
 Find an operation      ops base64          ops -c hashing        ops -a
-Find any command       apropos WORD, or the Commands panel beside the terminal
 Read its help          man ls     ls --help     man from-base64     from-base64 --help
 Run it on text         from-base64 -s 'aGVsbG8='
 Run it on a file       from-base64 < secret.txt      from-base64 -i secret.txt
@@ -377,18 +412,50 @@ export function registerChef(sh, registry, engine, host) {
         return 0;
     }, { summary: "find CyberChef operations: ops base64, ops -c hashing", group: "chef-tools" });
 
+    let entryCache = null;
+    const allEntries = () => {
+        if (!entryCache || entryCache.size !== sh.commands.size) entryCache = { size: sh.commands.size, list: commandEntries(sh, registry) };
+        return entryCache.list;
+    };
+    const listEntries = (c, list) => {
+        const width = Math.min(Math.max(...list.map((entry) => entry.command.length), 4), 34);
+        for (const entry of list) c.out(`  ${paint(c, CYAN, entry.command.padEnd(width))}  ${clip(entry.summary, Math.max(c.cols - width - 5, 20))}\n`);
+    };
+    /** Search every command for the words: commands WORD, apropos WORD and man -k WORD all end here. */
+    const searchAll = (c, words, namesOnly) => {
+        const entries = allEntries();
+        const { hits, named } = searchEntries(entries, words.join(" "));
+        if (!hits.length) { c.err(`${c.name}: no command matches ${words.join(" ")}. Try another word, or list them all: commands -a\n`); return 1; }
+        if (namesOnly) { for (const entry of hits) c.out(entry.command + "\n"); return 0; }
+        if (named) { c.out(paint(c, BOLD, `With ${words.join(" and ")} in the name: ${named}`) + "\n"); listEntries(c, hits.slice(0, named)); }
+        if (hits.length > named) { c.out((named ? "\n" : "") + paint(c, BOLD, `With ${words.join(" and ")} in the description: ${hits.length - named}`) + "\n"); listEntries(c, hits.slice(named)); }
+        c.out(`\n${hits.length} of ${entries.length} commands. Read about one with: man NAME\n`);
+        return 0;
+    };
     sh.register("commands", (c) => {
+        const { o, rest } = getopt(c.args, "an", "", { all: "a", names: "n" });
+        if (rest.length) return searchAll(c, rest, !!o.n);
+        const entries = allEntries();
+        if (o.n) { for (const entry of entries) c.out(entry.command + "\n"); return 0; }
+        const everyday = [...sh.commands.values()].filter((cmd) => cmd.group !== "chef");
         for (const [group, title] of GROUPS) {
-            const list = [...sh.commands.values()].filter((cmd) => cmd.group === group).sort((x, y) => (x.name < y.name ? -1 : 1));
+            const list = everyday.filter((cmd) => cmd.group === group).sort((x, y) => (x.name < y.name ? -1 : 1));
             if (!list.length) continue;
             c.out(paint(c, BOLD, title) + "\n");
             const width = Math.max(...list.map((cmd) => cmd.name.length));
             for (const cmd of list) c.out(`  ${paint(c, CYAN, cmd.name.padEnd(width))}  ${clip(cmd.summary, Math.max(c.cols - width - 5, 20))}\n`);
             c.out("\n");
         }
-        const all = sh.commands.size, ops = [...sh.commands.values()].filter((cmd) => cmd.group === "chef").length;
-        c.out(`These are ${all - ops} commands. With the ${ops} CyberChef operations, this terminal has ${all} commands. List the operations with: ops\n`);
-    }, { summary: "list the everyday commands", group: "chef-tools" });
+        const all = sh.commands.size, ops = all - everyday.length;
+        if (o.a) {
+            c.out(paint(c, BOLD, `CyberChef operations`) + "\n");
+            listEntries(c, entries.filter((entry) => entry.operation));
+            c.out(`\nThese are all ${all} commands: ${all - ops} everyday commands and ${ops} CyberChef operations. Search them with: commands WORD\n`);
+            return 0;
+        }
+        c.out(`These are ${all - ops} commands. With the ${ops} CyberChef operations, this terminal has ${all} commands.\nSearch all of them with: commands WORD    List all of them with: commands -a    List the operations with: ops\n`);
+        return 0;
+    }, { summary: "list the commands, or search all of them: commands base64, commands -a", group: "chef-tools" });
 
     const manual = (c, name) => {
         const cmd = sh.commands.get(name);
@@ -405,22 +472,22 @@ export function registerChef(sh, registry, engine, host) {
         return 1;
     };
     sh.register("man", (c) => {
+        if (c.args[0] === "-k" || c.args[0] === "--apropos") {
+            if (c.args.length < 2) { c.err("man: -k needs a word to search for. For example: man -k base64\n"); return 1; }
+            return searchAll(c, c.args.slice(1), false);
+        }
         if (!c.args.length) { c.err("What manual page do you want? For example: man from-base64\n"); return 1; }
         return manual(c, c.args.join(" "));
-    }, { summary: "read the help of a command: man xor", group: "chef-tools" });
+    }, { summary: "read the help of a command: man xor. Search: man -k WORD", group: "chef-tools" });
     sh.register("help", (c) => {
         if (c.args.length) return manual(c, c.args.join(" "));
         c.out(HELP);
         return 0;
     }, { summary: "how this terminal works", group: "chef-tools" });
     sh.register("apropos", (c) => {
-        if (!c.args.length) throw new UsageError("usage: apropos WORD");
-        const words = c.args.map((word) => word.toLowerCase());
-        const native = [...sh.commands.values()].filter((cmd) => cmd.group !== "chef" && words.every((word) => (cmd.name + " " + cmd.summary).toLowerCase().includes(word)));
-        for (const cmd of native) c.out(`${paint(c, CYAN, cmd.name)}  ${cmd.summary}\n`);
-        const status = sh.invoke(["ops", ...c.args], { stdin: c.io.stdin, out: c.io.out, err: native.length ? { write() {} } : c.io.err });
-        return native.length ? Promise.resolve(status).then(() => 0) : status;
-    }, { summary: "search commands and operations by a word", group: "chef-tools" });
+        if (!c.args.length) throw new UsageError("usage: apropos WORD...");
+        return searchAll(c, c.args, false);
+    }, { summary: "search all commands by a word, as commands WORD does", group: "chef-tools" });
 
     sh.register("recipe", (c) => {
         const last = host.lastBake;
@@ -481,6 +548,9 @@ export function registerChef(sh, registry, engine, host) {
     sum("sha256sum", "SHA2", ["--size", "256"], "SHA-256");
     sum("sha384sum", "SHA2", ["--size", "384"], "SHA-384");
     sum("sha512sum", "SHA2", ["--size", "512"], "SHA-512");
+    /* cksum -a md5 and its like (cmds-more.js) ask here for a digest as hex */
+    const DIGESTS = { md5: ["MD5", []], sha1: ["SHA1", []], sha224: ["SHA2", ["--size", "224"]], sha256: ["SHA2", ["--size", "256"]], sha384: ["SHA2", ["--size", "384"]], sha512: ["SHA2", ["--size", "512"]], sm3: ["SM3", []] };
+    sh.digest = async (kind, data) => (await chefText(data, [step(...DIGESTS[kind])])).trim();
 
     wrap1("file", "say what kind of data a file holds: file FILE, file -b FILE, file -i FILE", async (c) => {
         /* A lone - is what is piped in, so it is kept away from the options. */

@@ -4,13 +4,13 @@ import { VFS } from "./vfs.js";
 import { Shell, Stream, Sink, Incomplete, UsageError, quote } from "./shell.js";
 import { parse, wordAt } from "./shell-parse.js";
 import { registerCore, getopt } from "./cmds-core.js";
-import { registerChef, GROUPS } from "./cmds-chef.js";
+import { registerChef, GROUPS, commandEntries, searchEntries } from "./cmds-chef.js";
 import { registerExtra } from "./cmds-extra.js";
 import { registerManual, PAGES, pageOf, manualPage } from "./manual.js";
 import { buildRegistry, recipeToChef, recipeToCommand } from "./chef-ops.js";
 import { ChefEngine } from "./chef-engine.js";
 import { Term } from "./term.js";
-import { enc, dec, show, bin, looksBinary } from "./bytes.js";
+import { enc, dec, show, bin, looksBinary, humanSize } from "./bytes.js";
 import { loadFiles, saveFiles, forgetFiles, storageEstimate } from "./store.js";
 import { SEED } from "./seed.js";
 
@@ -92,7 +92,10 @@ async function boot() {
     });
     /* Ctrl+C copies when text is selected, and stops a command when nothing is.
        Ctrl+V pastes. On a Mac, Cmd+C and Cmd+V do this without help. */
+    let toggleFull = () => {};
     xterm.attachCustomKeyEventHandler((event) => {
+        /* Alt+Enter (Option+Enter on a Mac) switches full screen on and off. */
+        if (event.key === "Enter" && event.altKey && !event.ctrlKey && !event.metaKey) { if (event.type === "keydown") toggleFull(); return false; }
         if (event.type !== "keydown" || !event.ctrlKey || event.altKey || event.metaKey) return true;
         const key = event.key.toLowerCase();
         if (key === "c" && (event.shiftKey || xterm.hasSelection())) { setTimeout(() => xterm.clearSelection(), 50); return false; }
@@ -165,38 +168,120 @@ async function boot() {
         a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
     };
+    /* Files from the computer land in dir. A file of a chosen folder keeps its place in that folder. */
     const takeFiles = async (files, dir) => {
         const names = [];
         for (const file of files) {
             const data = new Uint8Array(await file.arrayBuffer());
-            fs.writeFile(fs.resolve(file.name.replace(/[/\\]/g, "_"), dir), data);
-            names.push(file.name);
+            const inFolder = file.webkitRelativePath && file.webkitRelativePath.includes("/") ? file.webkitRelativePath.split("/").filter((part) => part && part !== "." && part !== "..") : null;
+            const abs = inFolder ? fs.resolve(inFolder.join("/"), dir) : fs.resolve(file.name.replace(/[/\\]/g, "_"), dir);
+            if (inFolder) fs.mkdir(VFS.split(abs)[0], { parents: true });
+            fs.writeFile(abs, data);
+            names.push(inFolder ? inFolder.join("/") : file.name);
         }
         return names;
     };
-    const pickFiles = () => new Promise((resolve) => {
+    /* The file dialog of the browser: for files, or for one folder with all that is in it. */
+    const pickFiles = (folder = false) => new Promise((resolve) => {
         const input = $("file-input");
         input.value = "";
-        const done = () => { input.removeEventListener("change", done); input.removeEventListener("cancel", done); resolve([...input.files]); };
+        input.webkitdirectory = folder;
+        input.multiple = !folder;
+        const done = () => { input.removeEventListener("change", done); input.removeEventListener("cancel", done); input.webkitdirectory = false; input.multiple = true; resolve([...input.files]); };
         input.addEventListener("change", done);
         input.addEventListener("cancel", done);
         input.click();
     });
-    page("upload", "send files from your computer to this folder", async (c) => {
-        const names = await takeFiles(await pickFiles(), sh.cwd);
-        if (!names.length) { c.err("upload: no file was chosen\n"); return 1; }
+    /* A folder leaves the terminal as one zip file, made by the zip command. */
+    const zipOf = async (abs, io) => {
+        const [parent, name] = VFS.split(abs);
+        const temp = `/tmp/.send-${Date.now()}-${name}.zip`;
+        const cwd = sh.cwd;
+        let status;
+        try { sh.cwd = parent; status = await sh.invoke(["zip", "-q", "-r", temp, name], { stdin: new Stream(new Uint8Array(0), true), out: new Sink(false), err: io.err }); }
+        finally { sh.cwd = cwd; }
+        if (status !== 0 || !fs.isFile(temp)) return null;
+        const data = fs.readFile(temp);
+        fs.remove(temp);
+        return data;
+    };
+    page("upload", "send files from your computer to this folder; upload -r sends a whole folder", async (c) => {
+        const { o } = getopt(c.args, "r", "", { recursive: "r" });
+        const names = await takeFiles(await pickFiles(!!o.r), sh.cwd);
+        if (!names.length) { c.err(`upload: no ${o.r ? "folder" : "file"} was chosen\n`); return 1; }
         c.out(names.map((name) => `received ${name}\n`).join(""));
         return 0;
     });
-    page("download", "save a file of this terminal on your computer: download FILE", (c) => {
+    page("download", "save a file or a folder of this terminal on your computer: download FILE", async (c) => {
         if (!c.args.length) throw new UsageError("usage: download FILE...");
         for (const name of c.args) {
             const abs = c.path(name);
-            if (fs.isDir(abs)) { c.err(`download: ${name} is a folder. Download its files one by one.\n`); return 1; }
+            if (fs.isDir(abs)) {
+                const data = await zipOf(abs, c.io);
+                if (!data) { c.err(`download: ${name} could not be packed into a zip file\n`); return 1; }
+                download((VFS.split(abs)[1] || "files") + ".zip", data);
+                c.out(`sent the folder ${name} to your browser's downloads as ${(VFS.split(abs)[1] || "files")}.zip\n`);
+                continue;
+            }
             download(VFS.split(abs)[1], fs.readFile(abs));
             c.out(`sent ${name} to your browser's downloads\n`);
         }
         return 0;
+    });
+    /* scp: between this terminal and the computer it runs on. A web page cannot reach another machine. */
+    const HERE = /^(?:[^@/:]+@)?(computer|local|host|pc):(.*)$/i, ELSEWHERE = /^[^/:]+:/;
+    page("scp", "copy files between this terminal and your computer: scp FILE computer:   scp computer: .", async (c) => {
+        const { o, rest } = getopt(c.args, "rpqvC346BOTR", "PiolcFJSDX", { recursive: "r" });
+        if (rest.length < 2) throw new UsageError("usage: scp [-r] FILE... computer:     to your computer\n       scp [-r] computer: [FOLDER]      from your computer\ncomputer: is the machine you sit at. A web page cannot copy to other machines.");
+        const target = rest[rest.length - 1], sources = rest.slice(0, -1);
+        const said = (line) => { if (!o.q) c.out(line + "\n"); };
+        const other = rest.find((word) => !HERE.test(word) && ELSEWHERE.test(word));
+        if (other) {
+            c.err(`scp: cannot reach ${other.split(":")[0]}: a web page cannot open a connection to another machine, so there is no SSH here.\nHere scp moves files between this terminal and your own computer:\n  scp notes.txt computer:      save a file in your downloads\n  scp -r work computer:        save a folder, as work.zip\n  scp computer: .              choose files on your computer and bring them here\nTo use the files on another machine, bring them to your computer first.\n`);
+            return 255;
+        }
+        const toComputer = HERE.exec(target);
+        const fromComputer = sources.filter((word) => HERE.test(word));
+        if (toComputer && fromComputer.length) { c.err("scp: both ends are your computer. Name a file of this terminal on one side.\n"); return 1; }
+        if (toComputer) {
+            const wanted = toComputer[2].replace(/^.*\//, "");
+            let status = 0;
+            for (const name of sources) {
+                const abs = c.path(name);
+                if (!fs.exists(abs)) { c.err(`scp: ${name}: No such file or directory\n`); status = 1; continue; }
+                const base = VFS.split(abs)[1] || "files";
+                if (fs.isDir(abs)) {
+                    if (!o.r) { c.err(`scp: ${name} is a folder. Add -r to send it with all that is in it.\n`); status = 1; continue; }
+                    const data = await zipOf(abs, c.io);
+                    if (!data) { c.err(`scp: ${name} could not be packed into a zip file\n`); status = 1; continue; }
+                    const as = (sources.length === 1 && wanted ? wanted.replace(/\.zip$/i, "") : base) + ".zip";
+                    download(as, data);
+                    said(`${as.padEnd(30)} 100% ${humanSize(data.length).padStart(7)}   in your downloads (the folder ${name}, as a zip file)`);
+                    continue;
+                }
+                const data = fs.readFile(abs), as = sources.length === 1 && wanted ? wanted : base;
+                download(as, data);
+                said(`${as.padEnd(30)} 100% ${humanSize(data.length).padStart(7)}   in your downloads`);
+            }
+            return status;
+        }
+        if (fromComputer.length) {
+            if (fromComputer.length !== sources.length) { c.err("scp: name either files of your computer or files of this terminal before the target, not both.\n"); return 1; }
+            const dest = c.path(target);
+            const files = await pickFiles(!!o.r);
+            if (!files.length) { c.err(`scp: no ${o.r ? "folder" : "file"} was chosen\n`); return 1; }
+            if (!fs.isDir(dest)) {
+                if (o.r || files.length > 1) { c.err(`scp: ${target}: Not a directory\n`); return 1; }
+                fs.writeFile(dest, new Uint8Array(await files[0].arrayBuffer()));
+                said(`${files[0].name.padEnd(30)} 100% ${humanSize(files[0].size).padStart(7)}   saved as ${target}`);
+                return 0;
+            }
+            const names = await takeFiles(files, dest);
+            names.forEach((name, k) => said(`${name.padEnd(30)} 100% ${humanSize(files[k].size).padStart(7)}`));
+            return 0;
+        }
+        /* No computer on either side: a copy inside the terminal, as scp does between two local paths. */
+        return sh.invoke(["cp", ...(o.r ? ["-r"] : []), ...(o.p ? ["-p"] : []), ...rest], c.io);
     });
     const edit = (c) => {
         if (!c.args.length) throw new UsageError(`usage: ${c.name} FILE`);
@@ -295,6 +380,43 @@ async function boot() {
         }, { once: true });
     });
     $("btn-ops").addEventListener("click", () => { panel.toggle(); refit(); term.focus(); });
+
+    /* Full screen: the terminal takes the whole window, and the whole screen where the browser allows that.
+       The button, Alt+Enter and ?full in the address switch it on; the button, Alt+Enter and Esc (which ends
+       the full screen of the browser) switch it off. The side panel steps aside and comes back when a command
+       needs it, or with the Commands button. */
+    const fullButton = $("btn-full");
+    let panelWasOpen = true, wholeScreen = false;
+    const setFull = (on, useScreen) => {
+        const was = document.body.classList.contains("full");
+        if (on === was) return;
+        document.body.classList.toggle("full", on);
+        fullButton.setAttribute("aria-pressed", on ? "true" : "false");
+        fullButton.textContent = on ? "Leave full screen" : "Full screen";
+        const open = !$("work").classList.contains("panel-closed");
+        if (on) { panelWasOpen = open; if (open) panel.toggle(); }
+        else if (panelWasOpen && !open) panel.toggle();
+        try {
+            const url = new URL(location.href);
+            if (on) url.searchParams.set("full", "1"); else url.searchParams.delete("full");
+            history.replaceState(null, "", url);
+        } catch (e) { /* the address stays as it is */ }
+        if (useScreen && on && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+            wholeScreen = true;
+            document.documentElement.requestFullscreen().catch(() => { wholeScreen = false; });
+        }
+        if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        if (!on) wholeScreen = false;
+        refit();
+        term.focus();
+    };
+    toggleFull = () => setFull(!document.body.classList.contains("full"), true);
+    fullButton.addEventListener("click", toggleFull);
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && event.altKey && !event.ctrlKey && !event.metaKey && !event.target.closest("#terminal")) { event.preventDefault(); toggleFull(); }
+    });
+    document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && wholeScreen) setFull(false, false); });
+    if (new URLSearchParams(location.search).has("full")) setFull(true, false);
     $("btn-help").addEventListener("click", () => { if (!term.submit("help")) note("Wait for the running command to finish, or press Ctrl+C."); term.focus(); });
     $("btn-reset").addEventListener("click", () => {
         const dialog = $("reset-dialog");
@@ -402,16 +524,7 @@ function makePanel({ registry, term, fs, sh, host, build }) {
 
     /* Every command of the terminal: the CyberChef operations and all the others. */
     const list = $("op-list"), search = $("op-search"), category = $("op-category"), count = $("op-count");
-    const titles = new Map(GROUPS);
-    const entries = [];
-    for (const op of registry.list) entries.push({ title: op.name, command: op.command || op.slug, summary: op.summary, more: op.description.toLowerCase(), operation: true, tags: op.categories.map((name) => "cat:" + name) });
-    for (const cmd of sh.commands.values()) {
-        const summary = cmd.summary ? cmd.summary[0].toUpperCase() + cmd.summary.slice(1) : "";
-        if (cmd.group !== "chef") entries.push({ title: cmd.name, command: cmd.name, summary, more: "", operation: false, kind: titles.get(cmd.group) || "Other", tags: ["group:" + cmd.group] });
-    }
-    /* In the order of the alphabet. The few names that are signs, such as [ and :, come last. */
-    const key = (entry) => (/^[a-z0-9]/i.test(entry.title) ? "0" : "1") + entry.title.toLowerCase();
-    entries.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    const entries = commandEntries(sh, registry);
     const operations = entries.filter((entry) => entry.operation).length;
     const option = (parent, value, text) => { const el = document.createElement("option"); el.value = value; el.textContent = text; parent.appendChild(el); };
     const section = (label) => { const el = document.createElement("optgroup"); el.label = label; category.appendChild(el); return el; };
@@ -424,13 +537,10 @@ function makePanel({ registry, term, fs, sh, host, build }) {
     option(otherSection, "kind:command", `All ${entries.length - operations} other commands`);
     for (const [group, title] of GROUPS) if (entries.some((entry) => entry.tags.includes("group:" + group))) option(otherSection, "group:" + group, title);
     const render = () => {
-        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
         const pick = category.value;
         const chosen = (entry) => pick === "" || (pick === "kind:operation" ? entry.operation : pick === "kind:command" ? !entry.operation : entry.tags.includes(pick));
-        const named = (entry, word) => entry.title.toLowerCase().includes(word) || entry.command.includes(word);
-        const hits = entries.filter((entry) => chosen(entry) && words.every((word) => named(entry, word) || entry.summary.toLowerCase().includes(word) || entry.more.includes(word)));
-        /* A match in the name comes before a match in the description. */
-        if (words.length) { const rank = (entry) => (words.every((word) => named(entry, word)) ? 0 : 1); hits.sort((a, b) => rank(a) - rank(b)); }
+        /* The same search as the command: commands WORD. A match in the name comes before a match in the description. */
+        const { hits } = searchEntries(entries, search.value, chosen);
         count.textContent = `${hits.length} of ${entries.length} commands` + (hits.length ? "" : ". Try another word.");
         list.textContent = "";
         const frag = document.createDocumentFragment();

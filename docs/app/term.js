@@ -174,7 +174,7 @@ export class Term {
         if (!r.tabbed) { r.tabbed = true; return; }
         /* A second Tab shows the choices under the line. */
         const names = found.list.slice(0, 120).map((item) => item.show || item.text);
-        const max = Math.max(...names.map((name) => name.length)) + 2;
+        const max = names.reduce((most, name) => Math.max(most, name.length), 0) + 2;
         const perRow = Math.max(Math.floor(this.x.cols / max), 1);
         let out = "";
         names.forEach((name, n) => { out += name.padEnd(max) + ((n + 1) % perRow === 0 ? "\r\n" : ""); });

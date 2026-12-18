@@ -190,7 +190,15 @@ On December 17, 2026, in headless Chrome 153 on Linux, on a fresh build of the s
 - With real lab machines, in the tests of cyber-labs: the `cyberchef` command passed 21 of 21 checks in the terminal of Kali 32-bit, of Kali 64-bit and of Parrot OS, and the terminal on the lab network with Kali 32-bit and Kali 64-bit passed 15 of 15 (ping in both directions, a refused connection, a port scan that finds closed ports). The README of cyber-labs has the table.
 - Two faults were found and mended on the way. Ctrl+C while CyberChef was still starting left every later operation waiting, in this terminal too: `chef-engine.js` now ends the stopped operation and lets CyberChef finish its start. And a stopped `cyberchef` command of a lab machine could leave the page working on its call while the next command waited: `bridge.js` now stops a call as soon as its request is gone.
 
-Not tested: the published site (these results are from before the release), and pings between this terminal and a lab machine in Firefox, Safari or Edge.
+On December 18, 2026, after the release, on the published sites in Chrome 153 on Linux:
+
+- The workflow passed all the tests above on GitHub's machine and published the site.
+- The terminal alone passed 12 of 12 checks: the page says 709 commands and has 709, `ifconfig`, `ip addr`, `ip route`, `ping localhost`, a ping to its own machine name, a ping to an address that no machine has (100% loss and status 1), `ipconfig` pointing to `ifconfig` and `ip addr`, `man ping`, and an operation.
+- Two tabs of the terminal were machine 1 and machine 2 and pinged each other with no loss, in 0.6 to 3.1 milliseconds. A third tab became machine 3. After the second tab was closed, pings to it were lost.
+- The terminal on the lab network with the published Kali 32-bit and Kali 64-bit passed 15 of 15 checks.
+- The `cyberchef` command passed 21 of 21 checks in the terminal of the published Kali 32-bit, Kali 64-bit and Parrot OS. One call took 0.4 to 0.7 seconds on Kali 32-bit, 1.7 to 2.0 seconds on Kali 64-bit and 2.0 to 2.2 seconds on Parrot OS.
+
+Not tested: Firefox, Safari and Edge.
 
 ## Where the everyday commands differ from Linux
 

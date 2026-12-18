@@ -1,0 +1,348 @@
+#!/usr/bin/perl
+# cyberchef: the CyberChef operations as a command of a lab machine in a browser tab.
+#
+#     echo hello | cyberchef to-base64        cyberchef ops aes        cyberchef
+#
+# The machine cannot run CyberChef itself. This program leaves each call in a
+# folder that the page of the machine can read. The page runs the call with the
+# CyberChef of the CTF Terminal and puts the answer in the same folder, and this
+# program prints it. So an operation works in a pipe like any Linux program.
+#
+# Every operation is also a command of its own (to-base64, from-hex, magic):
+# links with those names point here, and the name of the link says what to run.
+#
+# It uses Perl alone, with no modules, because that starts fast in these
+# machines. The page decides everything else, so this file seldom changes.
+#
+# Part of ctf-terminal, https://github.com/CUNY-devharsh/ctf-terminal
+# License: GNU General Public License, version 2 or later.
+
+use strict;
+use warnings;
+
+my $MAGIC = "cyberchef 1";                      # the first words of every file of a call
+my $ROOT  = defined $ENV{CYBERCHEF_ROOT} ? $ENV{CYBERCHEF_ROOT} : "";    # for the tests: another place for the files below
+my $SELF  = "$ROOT/usr/local/bin/cyberchef";
+my $SHARE = "$ROOT/usr/local/share/cyberchef";  # names (one per line), version
+my $LINKS = "$ROOT/usr/local/games";            # late in PATH: a Linux program of the same name runs first
+my $CONF  = "$ROOT/etc/cyberchef.dir";          # the folder the page reads
+my $WAIT  = defined $ENV{CYBERCHEF_WAIT} && $ENV{CYBERCHEF_WAIT} =~ /^\d+$/ ? $ENV{CYBERCHEF_WAIT} : 20;   # seconds to wait for a sign of the page
+
+my $me = $0;
+$me =~ s{^.*/}{};
+
+# open(2) flags on x86 Linux. Where the machine caches the folder (the 32-bit
+# machine), the page sees the bytes of a file only when it was opened with O_SYNC.
+my ($O_WRONLY, $O_CREAT, $O_TRUNC, $O_APPEND, $O_SYNC) = (01, 0100, 01000, 02000, 04010000);
+my $cached = 1;
+
+sub put {
+    my ($path, $data) = @_;
+    sysopen(my $fh, $path, $O_WRONLY | $O_CREAT | $O_TRUNC | ($cached ? $O_SYNC : 0), 0666) or return 0;
+    my $at = 0;
+    while ($at < length $data) {
+        my $n = syswrite($fh, $data, length($data) - $at, $at);
+        if (!defined $n) { next if $! == 4; close $fh; return 0; }
+        $at += $n;
+    }
+    return close $fh;
+}
+
+sub slurp {
+    my ($path) = @_;
+    open(my $fh, "<", $path) or return undef;
+    binmode $fh;
+    local $/;
+    my $data = <$fh>;
+    close $fh;
+    return defined $data ? $data : "";
+}
+
+sub nap { select(undef, undef, undef, $_[0]); }
+
+# A file of a call starts with a line: the magic words, then the lengths of its
+# parts. Gives the parts when the file is whole, else nothing (it is still being written).
+sub parts {
+    my ($path) = @_;
+    my $all = slurp($path);
+    return () unless defined $all && $all =~ /^\Q$MAGIC\E((?: \d+)+)\n/;
+    my $at = length $&;
+    my @sizes = split " ", $1;
+    my @parts;
+    for my $size (@sizes) {
+        return () if $at + $size > length $all;
+        push @parts, substr($all, $at, $size);
+        $at += $size;
+    }
+    return (@parts, substr($all, $at));
+}
+
+sub make_dirs {
+    my ($path) = @_;
+    my $at = "";
+    for my $part (split m{/}, $path) {
+        next if $part eq "";
+        $at .= "/$part";
+        next if -d $at;
+        mkdir $at or return 0;
+    }
+    return 1;
+}
+
+# Files of calls whose program is gone (stopped with Ctrl-C, or killed).
+sub sweep {
+    my ($dir) = @_;
+    opendir(my $dh, $dir) or return;
+    my %alive;
+    for my $name (readdir $dh) {
+        next unless $name =~ /^(\d+)-\d+-\d+\./;
+        my $pid = $1;
+        $alive{$pid} = ($pid == $$ || -e "/proc/$pid") ? 1 : 0 unless exists $alive{$pid};
+        unlink "$dir/$name" unless $alive{$pid};
+    }
+    closedir $dh;
+}
+
+# ------------------------------------------------------------------ set up
+# cyberchef --setup LABS_FOLDER [VERSION]
+#     As root, once when the machine starts: makes the folder for the calls and
+#     the links for the operation names.
+# cyberchef --install PROGRAM NAMES LABS_FOLDER VERSION
+#     As root: puts a new copy of this program and of the names in place first.
+#     The page of the 32-bit machine does this, because that machine was built
+#     before this command existed.
+
+sub setup {
+    my ($labs, $version) = @_;
+    unless (defined $labs && -d $labs) { print STDERR "usage: cyberchef --setup LABS_FOLDER [VERSION]\n"; return 2; }
+    if ($> != 0 && $ROOT eq "") { print STDERR "cyberchef --setup: this needs root\n"; return 1; }
+    my $dir = "$labs/.cyberchef";
+    if (!-d $dir && !mkdir $dir) { print STDERR "cyberchef --setup: $dir: $!\n"; return 1; }
+    my @owner = stat($labs);
+    chown $owner[4], $owner[5], $dir if @owner;
+    chmod 0777, $dir;
+    sweep($dir);
+    # Is the folder on a 9p mount that caches? Then the files of a call are written with O_SYNC.
+    # (The files written here are, always: in the 32-bit machine the page reads them too.)
+    my $how = "direct";
+    if (open my $fh, "<", "/proc/mounts") {
+        my $best = -1;
+        while (my $line = <$fh>) {
+            my (undef, $where, $type, $options) = split / /, $line;
+            next unless defined $options && ($where eq "/" || index("$dir/", "$where/") == 0) && length($where) > $best;
+            $best = length $where;
+            $how = ($type eq "9p" && $options =~ /(?:^|,)(?:loose|fscache|mmap|cache=(?!none))/) ? "cached" : "direct";
+        }
+        close $fh;
+    }
+    put($CONF, "$dir\n$how\n") or do { print STDERR "cyberchef --setup: $CONF: $!\n"; return 1; };
+
+    # The links, unless they are the ones of this version already (they are made when the machine image is built).
+    my $old = slurp("$SHARE/version");
+    return 0 if defined $version && length $version && defined $old && $old eq "$version\n";
+    my %want;
+    if (open my $fh, "<", "$SHARE/names") {
+        while (my $name = <$fh>) { chomp $name; $want{$name} = 1 if $name =~ /^[a-z0-9][a-z0-9-]*$/; }
+        close $fh;
+    }
+    my %taken;
+    for my $bin (qw(/usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin /usr/games /snap/bin)) {
+        opendir(my $dh, $bin) or next;
+        $taken{$_} = 1 for readdir $dh;
+        closedir $dh;
+    }
+    make_dirs($LINKS);
+    my %have;
+    if (opendir my $dh, $LINKS) {
+        for my $name (readdir $dh) {
+            my $to = readlink "$LINKS/$name";
+            next unless defined $to && $to eq $SELF;
+            if ($want{$name} && !$taken{$name}) { $have{$name} = 1; } else { unlink "$LINKS/$name"; }
+        }
+        closedir $dh;
+    }
+    for my $name (keys %want) {
+        next if $have{$name} || $taken{$name} || -e "$LINKS/$name" || -l "$LINKS/$name";
+        symlink $SELF, "$LINKS/$name";
+    }
+    make_dirs($SHARE);
+    put("$SHARE/version", (defined $version ? $version : "") . "\n");
+    return 0;
+}
+
+sub install {
+    my ($program, $names, $labs, $version) = @_;
+    unless (defined $version && -f $program && -f $names) { print STDERR "usage: cyberchef --install PROGRAM NAMES LABS_FOLDER VERSION\n"; return 2; }
+    if ($> != 0 && $ROOT eq "") { print STDERR "cyberchef --install: this needs root\n"; return 1; }
+    my ($code, $list) = (slurp($program), slurp($names));
+    unless (defined $code && $code =~ /^#!\/usr\/bin\/perl\n/ && defined $list) { print STDERR "cyberchef --install: cannot read the new files\n"; return 1; }
+    make_dirs("/usr/local/bin");
+    make_dirs($SHARE);
+    # A new file that takes the place of the old one in one step: a call that is running keeps the old one.
+    put("$SELF.new", $code) && chmod(0755, "$SELF.new") && rename("$SELF.new", $SELF) or do { print STDERR "cyberchef --install: $SELF: $!\n"; return 1; };
+    put("$SHARE/names", $list) or do { print STDERR "cyberchef --install: $SHARE/names: $!\n"; return 1; };
+    unlink $program, $names;
+    return setup($labs, $version);
+}
+
+if ($me eq "cyberchef" && @ARGV && $ARGV[0] eq "--setup") { shift @ARGV; exit setup(@ARGV); }
+if (($me eq "cyberchef" || $me =~ /^\./) && @ARGV && $ARGV[0] eq "--install") { shift @ARGV; exit install(@ARGV); }
+
+# ---------------------------------------------------------------- one call
+# The files of a call, in the folder that the page reads. R is a name for the call.
+#   R.req    from here: who calls, and the standard input
+#   R.ack    from the page, at once: it is listening
+#   R.nK     from the page: the paths of files the command reads (round K)
+#   R.gK     from here: those files
+#   R.res    from the page: the exit status, the output, files to write
+#   R.stop   from here, when this program is stopped
+# docs/lab/bridge.js of ctf-terminal is the other side and says more.
+
+my $dir = $ENV{CYBERCHEF_DIR};
+if (open my $fh, "<", $CONF) {
+    my @lines = <$fh>;
+    close $fh;
+    chomp @lines;
+    $dir = $lines[0] unless defined $dir && length $dir;
+    $cached = 0 if defined $lines[1] && $lines[1] eq "direct";
+}
+$dir = (defined $ENV{HOME} ? $ENV{HOME} : "") . "/labs/.cyberchef" unless defined $dir && length $dir;
+my $folder;
+unless (-d $dir && -w $dir && opendir($folder, $dir)) {
+    print STDERR "$me: this machine is not ready for cyberchef yet: there is no folder $dir.\nThe machine makes it while it starts. Try again in a moment.\n";
+    exit 1;
+}
+
+my $id = "$$-" . time() . "-" . int(rand(1000000));
+my $R = "$dir/$id";
+
+# What is in the folder now: the parts of this call by their ending. Files of
+# calls whose program is gone (stopped with Ctrl-C, or killed) are removed.
+my %alive;
+sub look {
+    my %mine;
+    rewinddir $folder;
+    for my $name (readdir $folder) {
+        next unless $name =~ /^((\d+)-\d+-\d+)\.(.+)$/;
+        if ($1 eq $id) { $mine{$3} = 1; next; }
+        $alive{$2} = (-e "/proc/$2") ? 1 : 0 unless exists $alive{$2};
+        unlink "$dir/$name" unless $alive{$2};
+    }
+    return %mine;
+}
+sub cleanup { my %mine = look(); unlink "$R.$_" for keys %mine; }
+sub fail {
+    my ($text) = @_;
+    cleanup();
+    print STDERR "$me: $text\n";
+    exit 1;
+}
+
+my %SIGNAL = (HUP => 1, INT => 2, TERM => 15);
+my $stop = sub {
+    # The page stops the work when it sees this file. Its files stay for the page or the next call to clear.
+    put("$R.stop", "");
+    exit 128 + $SIGNAL{$_[0]};
+};
+$SIG{$_} = $stop for keys %SIGNAL;
+
+# Standard input: 0 none (a keyboard), 1 sent now, 2 sent when the page asks.
+# With -s TEXT or -i FILE the operation has its input already. Then the input of
+# the shell is left alone, so a loop like: while read x; do to-hex -s "$x"; done
+# keeps its lines.
+my $in = -t STDIN ? 0 : (grep { $_ eq "-s" || $_ eq "-i" } @ARGV) ? 2 : 1;
+binmode STDIN;
+sub input { local $/; my $data = <STDIN>; return defined $data ? $data : ""; }
+my $data = $in == 1 ? input() : "";
+
+my $cwd = readlink "/proc/self/cwd";
+$cwd = $ENV{PWD} unless defined $cwd && $cwd =~ m{^/};
+$cwd = "/" unless defined $cwd && $cwd =~ m{^/};
+my $cols = 80;
+for my $fh (\*STDOUT, \*STDERR, \*STDIN) {
+    next unless -t $fh;
+    my $size = "\0" x 8;
+    if (ioctl($fh, 0x5413, $size)) { my (undef, $c) = unpack("S4", $size); if ($c) { $cols = $c; last; } }
+}
+my $head = join("\0", $me, $cwd, $in, (-t STDOUT ? 1 : 0), (-t STDERR ? 1 : 0), $cols, scalar(@ARGV), @ARGV);
+put("$R.req", "$MAGIC " . length($head) . " " . length($data) . "\n" . $head . $data) or fail("$R.req: $!");
+$data = "";
+
+# The page asks for the files the command reads: their paths, or "stdin:".
+sub answer {
+    my ($n) = @_;
+    my @p = parts("$R.n$n");
+    return 0 unless @p;
+    my (@notes, @bodies);
+    for my $path (split /\0/, $p[0], -1) {
+        my ($kind, $body) = ("f", "");
+        if ($path eq "stdin:") { $body = input(); }
+        elsif (-d $path) { ($kind, $body) = ("e", "EISDIR"); }
+        elsif (open my $fh, "<", $path) { binmode $fh; local $/; $body = <$fh>; $body = "" unless defined $body; close $fh; }
+        else { ($kind, $body) = ("e", $! == 2 ? "ENOENT" : $! == 13 ? "Permission denied" : $! == 20 ? "ENOTDIR" : "$!"); }
+        push @notes, $kind, length $body;
+        push @bodies, $body;
+    }
+    my $notes = join("\0", @notes);
+    put("$R.g$n", "$MAGIC " . length($notes) . "\n" . $notes . join("", @bodies)) or fail("$R.g$n: $!");
+    return 1;
+}
+
+my ($start, $seen, $told, $round, $turns) = (time(), 0, 0, 0, 0);
+my ($status, $clean, $out, $err, @todo, @dirs);
+while (1) {
+    my %mine = look();
+    if ($mine{res}) {
+        # status, who clears the files, folders to make, files to write; then the output, the messages, the files
+        my @p = parts("$R.res");
+        if (@p == 4) {
+            my @f = split /\0/, $p[0], -1;
+            ($status, $clean) = splice(@f, 0, 2);
+            @dirs = splice(@f, 0, shift @f);
+            my ($count, $at, $whole) = (shift @f, 0, 1);
+            for (1 .. $count) {
+                my ($path, $how, $size) = splice(@f, 0, 3);
+                if ($at + $size > length $p[3]) { $whole = 0; last; }
+                push @todo, [$path, $how, substr($p[3], $at, $size)];
+                $at += $size;
+            }
+            if ($whole) { ($out, $err) = @p[1, 2]; last; }
+            @todo = ();
+        }
+    }
+    my $n = $round + 1;
+    if ($mine{"n$n"}) { $round = $n if answer($n); next; }
+    if (!$seen) {
+        if ($mine{ack}) { $seen = 1; }
+        elsif (time() - $start > $WAIT) {
+            fail("the page of this lab machine did not answer.\nThe page runs CyberChef for this command. Save your work, load the page again and start the machine.");
+        }
+    } elsif (!$told && time() - $start >= 3) {
+        $told = 1;
+        my $state = slurp("$R.ack");
+        print STDERR "$me: CyberChef is starting on this page. The first command takes a few seconds.\n" if -t STDERR && defined $state && $state =~ /^starting/;
+    }
+    nap(++$turns < 250 ? 0.02 : 0.05);
+}
+
+# The request goes first: the page takes that as the sign that this program has its answer.
+unlink "$R.req";
+cleanup() unless $clean;
+my @notes;
+for my $path (@dirs) { make_dirs($path) or push @notes, "$me: $path: $!\n"; }
+for my $file (@todo) {
+    my ($path, $how, $bytes) = @$file;
+    if (sysopen(my $fh, $path, $O_WRONLY | $O_CREAT | ($how eq "a" ? $O_APPEND : $O_TRUNC), 0666)) {
+        binmode $fh;
+        print {$fh} $bytes;
+        close $fh or push @notes, "$me: $path: $!\n";
+    } else { push @notes, "$me: $path: $!\n"; }
+}
+$SIG{$_} = "DEFAULT" for keys %SIGNAL;
+binmode STDOUT;
+binmode STDERR;
+$| = 1;
+print STDOUT $out if length $out;
+print STDERR $err if length $err;
+print STDERR @notes if @notes;
+exit(@notes && !$status ? 1 : $status);

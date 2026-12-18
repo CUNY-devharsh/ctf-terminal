@@ -56,6 +56,11 @@ jobs:
         run: node tools/test/browser.test.mjs "$GITHUB_WORKSPACE/site"
       - name: Compare the options of every operation with the CyberChef page
         run: node tools/test/gui-defaults.test.mjs "$GITHUB_WORKSPACE/site"
+      - name: Test the cyberchef command of the lab machines and the lab network
+        run: |
+          node tools/test/lab.test.mjs "$GITHUB_WORKSPACE/site"
+          node tools/test/lab-client.test.mjs "$GITHUB_WORKSPACE/site"
+          node tools/test/net.test.mjs "$GITHUB_WORKSPACE/site"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

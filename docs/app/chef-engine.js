@@ -13,23 +13,29 @@ export const DISH = { BYTE_ARRAY: 0, STRING: 1, NUMBER: 2, HTML: 3, ARRAY_BUFFER
    they load in a way that only works there. So the worker starts the same way
    here. The lines also report a request that fails inside CyberChef without an
    answer, so the terminal never waits forever. */
-const bootCode = (base) => `self.addEventListener("unhandledrejection", (event) => {
+const bootCode = (base, first = "") => `self.addEventListener("unhandledrejection", (event) => {
     const reason = event.reason;
     self.postMessage({ action: "workerFailure", data: { error: String(reason && reason.message ? reason.message : reason) } });
 });
+${first}
 importScripts(${JSON.stringify(base + "/ChefWorker.js")});
 `;
 
 export class ChefEngine {
-    /** `base` is the address of the cyberchef folder, without a slash at the end. */
-    constructor(base, { onStatus = null } = {}) {
+    /** `base` is the address of the cyberchef folder, without a slash at the end.
+        `first` is script text that the worker runs before CyberChef loads. The
+        lab machines use it to keep CyberChef off the network (see lab/runner.js). */
+    constructor(base, { onStatus = null, first = "" } = {}) {
         this.base = base;
         this.onStatus = onStatus;
+        this.first = first;
         this.worker = null;
         this.ready = null;
         this.queue = Promise.resolve();
         this.current = null;
         this.nextId = 1;
+        this.loaded = false;        /* the worker has said that it is ready */
+        this.stops = 0;             /* counts the calls of cancel() */
     }
 
     /** Start the worker. Safe to call more than once. */
@@ -37,7 +43,7 @@ export class ChefEngine {
         if (this.ready) return this.ready;
         this.ready = new Promise((resolve, reject) => {
             let worker;
-            const address = URL.createObjectURL(new Blob([bootCode(this.base)], { type: "text/javascript" }));
+            const address = URL.createObjectURL(new Blob([bootCode(this.base, this.first)], { type: "text/javascript" }));
             try { worker = new Worker(address); } catch (e) { URL.revokeObjectURL(address); reject(e); return; }
             this.worker = worker;
             let loaded = false;
@@ -45,6 +51,7 @@ export class ChefEngine {
                 const message = event.data || {};
                 if (message.action === "workerLoaded") {
                     loaded = true;
+                    this.loaded = true;
                     URL.revokeObjectURL(address);
                     worker.postMessage({ action: "docURL", data: this.base });
                     resolve();
@@ -61,7 +68,7 @@ export class ChefEngine {
             worker.addEventListener("error", (event) => {
                 if (event.preventDefault) event.preventDefault();
                 const error = new Error(event.message || "CyberChef stopped with an error");
-                if (!loaded) { this.ready = null; this.worker = null; reject(new Error("CyberChef could not start: " + error.message)); return; }
+                if (!loaded) { this.ready = null; this.worker = null; this.loaded = false; reject(new Error("CyberChef could not start: " + error.message)); return; }
                 const current = this.current;
                 if (current) { this.current = null; current.reject(error); }
             });
@@ -71,9 +78,14 @@ export class ChefEngine {
 
     /** Stop what CyberChef is doing. The next request starts a fresh worker. */
     cancel() {
+        this.stops++;
+        /* A worker that is still starting is left to start: nothing runs in it yet,
+           and a request that waits for it sees the stop when the worker is ready. */
+        if (this.worker && !this.loaded) return;
         if (this.worker) this.worker.terminate();
         this.worker = null;
         this.ready = null;
+        this.loaded = false;
         const current = this.current;
         this.current = null;
         if (current) current.reject(new Aborted());
@@ -81,7 +93,9 @@ export class ChefEngine {
 
     request(kind, message, transfer) {
         const run = async () => {
+            const stops = this.stops;
             await this.start();
+            if (stops !== this.stops) throw new Aborted();        /* stopped while CyberChef was starting */
             return new Promise((resolve, reject) => {
                 this.current = { kind, resolve, reject };
                 this.worker.postMessage(message, transfer || []);

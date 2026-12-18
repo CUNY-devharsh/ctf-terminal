@@ -20,8 +20,11 @@ const HOME = "/home/kali";
 const KALI_PAGE = "/cyber-labs/";
 
 /* Programs people try that need a real Linux machine, or have a close match here. */
-const REAL = "nmap nc ncat netcat ssh scp ftp telnet ping dig nslookup whois traceroute msfconsole msfvenom hydra john hashcat sqlmap gobuster dirb ffuf nikto wireshark tshark tcpdump gdb radare2 r2 objdump readelf ltrace strace gcc g++ make python python2 python3 pip pip3 perl ruby php node npm java javac go cargo docker git apt apt-get dpkg systemctl service ifconfig ip netstat ss ps top htop kill mount su passwd openssl steghide zsteg stegsolve foremost volatility aircrack-ng burpsuite".split(" ");
+const REAL = "nmap nc ncat netcat ssh scp ftp telnet dig nslookup whois traceroute msfconsole msfvenom hydra john hashcat sqlmap gobuster dirb ffuf nikto wireshark tshark tcpdump gdb radare2 r2 objdump readelf ltrace strace gcc g++ make python python2 python3 pip pip3 perl ruby php node npm java javac go cargo docker git apt apt-get dpkg systemctl service netstat ss ps top htop kill mount su passwd openssl steghide zsteg stegsolve foremost volatility aircrack-ng burpsuite".split(" ");
 const CLOSE = {
+    ipconfig: "That is the Windows name. Here it is: ifconfig, or ip addr",
+    arp: "Try: ip neigh",
+    route: "Try: ip route",
     openssl: "Look for the operation instead: ops aes, ops rsa, ops x509, ops hmac",
     steghide: "Try: ops lsb, ops bit plane, ops exif, or binwalk FILE",
     zsteg: "Try: extract-lsb < IMAGE, view-bit-plane < IMAGE",

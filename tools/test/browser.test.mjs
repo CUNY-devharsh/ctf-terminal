@@ -116,7 +116,7 @@ const answers = [
 ];
 for (const [source, want] of answers) check(source, await out(source), want);
 
-/* ------------------------------------------------ 706 commands in all */
+/* ------------------------------------------------ 709 commands in all */
 {
     const counts = await page.evaluate(() => {
         const { sh, registry } = window.ctf;
@@ -124,18 +124,18 @@ for (const [source, want] of answers) check(source, await out(source), want);
         for (const cmd of sh.commands.values()) groups[cmd.group] = (groups[cmd.group] || 0) + 1;
         return { all: sh.commands.size, operations: groups.chef, everyOperationIsACommand: registry.list.every((op) => sh.commands.get(op.command) && sh.commands.get(op.command).op === op.name), renamed: registry.list.filter((op) => op.command !== op.slug).map((op) => op.command) };
     });
-    check("the terminal has 706 commands", counts.all, 706);
+    check("the terminal has 709 commands", counts.all, 709);
     check("506 of them are the CyberChef operations", [counts.operations, counts.everyOperationIsACommand], [506, true]);
     check("operations that share a name are chef-NAME", counts.renamed, ["chef-diff", "chef-gunzip", "chef-gzip", "chef-head", "chef-return", "chef-sleep", "chef-sort", "chef-split", "chef-strings", "chef-sum", "chef-tail", "chef-tar", "chef-unzip", "chef-zip"]);
-    check("the banner says so", await page.evaluate(() => window.ctf.screen()), /706 commands in your browser\. 506 of them are the operations of CyberChef/);
-    check("commands says so", await out("commands | tail -2"), "These are 200 commands. With the 506 CyberChef operations, this terminal has 706 commands.\nSearch all of them with: commands WORD    List all of them with: commands -a    List the operations with: ops\n");
+    check("the banner says so", await page.evaluate(() => window.ctf.screen()), /709 commands in your browser\. 506 of them are the operations of CyberChef/);
+    check("commands says so", await out("commands | tail -2"), "These are 203 commands. With the 506 CyberChef operations, this terminal has 709 commands.\nSearch all of them with: commands WORD    List all of them with: commands -a    List the operations with: ops\n");
 }
 
-/* ------------- searching all commands from the terminal, and what came with the 706 */
+/* ------------- searching all commands from the terminal, and what came with the 709 */
 {
-    check("commands WORD finds everyday commands and operations", await out("commands shuf"), /^With shuf in the name: 2\n  shuf +\S.*\n  shuffle +\S.*\n\n2 of 706 commands\. Read about one with: man NAME\n$/);
-    check("commands -n names every command once", await out("commands -n | wc -l; commands -n | sort -u | wc -l"), "706\n706\n");
-    check("apropos and man -k search the same list", await out('[ "$(apropos base64)" = "$(commands base64)" ] && [ "$(man -k base64)" = "$(commands base64)" ] && echo same; commands base64 | tail -1'), "same\n19 of 706 commands. Read about one with: man NAME\n");
+    check("commands WORD finds everyday commands and operations", await out("commands shuf"), /^With shuf in the name: 2\n  shuf +\S.*\n  shuffle +\S.*\n\n2 of 709 commands\. Read about one with: man NAME\n$/);
+    check("commands -n names every command once", await out("commands -n | wc -l; commands -n | sort -u | wc -l"), "709\n709\n");
+    check("apropos and man -k search the same list", await out('[ "$(apropos base64)" = "$(commands base64)" ] && [ "$(man -k base64)" = "$(commands base64)" ] && echo same; commands base64 | tail -1'), "same\n19 of 709 commands. Read about one with: man NAME\n");
     check("split and sum are the Linux commands", await out("cd ~; seq 5 | split -l 2 - piece.; ls piece.*; printf abc | sum; rm piece.*"), "piece.aa\npiece.ab\npiece.ac\n16556     1\n");
     check("the operations of the same name are chef-split and chef-sum", await out("printf '1\\n2\\n3' | chef-sum; echo; echo a,b | chef-split"), "6\na\nb\n");
     check("their pages say so", await out("man split | tail -1; man sum | tail -1"), "CyberChef also has an operation with this name. It is the command chef-split. Its help: man chef-split\nCyberChef also has an operation with this name. It is the command chef-sum. Its help: man chef-sum\n");
@@ -221,7 +221,7 @@ for (const [source, want] of more) check(source, await out(source), want);
         }
         return { count: everyday.length, pages: Object.keys(manual.PAGES).length, missing: everyday.filter((name) => !manual.pageOf(name)), extra: Object.keys(manual.PAGES).filter((name) => !everyday.includes(name)), wrong };
     }, NEED_CHEF);
-    check("every everyday command has a manual page, and every page a command", [report.count, report.pages, report.missing, report.extra], [200, 200, [], []]);
+    check("every everyday command has a manual page, and every page a command", [report.count, report.pages, report.missing, report.extra], [203, 203, [], []]);
     check("the switches of the commands and of their pages are the same", report.wrong, []);
 
     check("ls --help prints the page of ls", await out("ls --help | head -6"), "NAME\n    ls - list files and folders\n\nUSAGE\n    ls [OPTION]... [FILE]...\n\n");
@@ -443,36 +443,36 @@ await type("printf '\\x00\\x01\\x02binary' \n");
 check("binary output is shown as a dump", await waitScreen(/binary data, 9 bytes/), /binary data, 9 bytes[\s\S]*00 01 02 62 69/);
 await type("clear\n");
 
-/* the Commands panel: all 706 commands, each one once */
+/* the Commands panel: all 709 commands, each one once */
 await page.click("#tab-ops");
-check("the panel lists all 706 commands", await page.textContent("#op-count"), "706 of 706 commands");
+check("the panel lists all 709 commands", await page.textContent("#op-count"), "709 of 709 commands");
 {
     const listed = await page.evaluate(() => {
         const shown = [...document.querySelectorAll("#op-list .op-use")].map((el) => el.dataset.cmd);
         const all = [...window.ctf.sh.commands.keys()];
         return { shown: shown.length, unique: new Set(shown).size, missing: all.filter((name) => !shown.includes(name)), extra: shown.filter((name) => !all.includes(name)), helps: document.querySelectorAll("#op-list .op-help").length, noText: [...document.querySelectorAll("#op-list .op-sum")].filter((el) => el.textContent.trim() === "").length, first: shown.slice(0, 3), last: shown.slice(-4) };
     });
-    check("each command is listed once, with help and a description", [listed.shown, listed.unique, listed.missing, listed.extra, listed.helps, listed.noText], [706, 706, [], [], 706, 0]);
+    check("each command is listed once, with help and a description", [listed.shown, listed.unique, listed.missing, listed.extra, listed.helps, listed.noText], [709, 709, [], [], 709, 0]);
     check("the list is in the order of the alphabet, signs last", [listed.first, listed.last], [["7z", "a1z26-cipher-decode", "a1z26-cipher-encode"], [".", ":", "[", "[["]]);
-    check("the kinds to choose from", await page.evaluate(() => [...document.querySelectorAll("#op-category option")].map((el) => el.textContent).filter((text) => /^All |^The shell$|^Familiar tools$|^Hashing$/.test(text))), ["All 706 commands", "All 506 operations", "Hashing", "All 200 other commands", "The shell", "Familiar tools"]);
+    check("the kinds to choose from", await page.evaluate(() => [...document.querySelectorAll("#op-category option")].map((el) => el.textContent).filter((text) => /^All |^The shell$|^Familiar tools$|^Hashing$/.test(text))), ["All 709 commands", "All 506 operations", "Hashing", "All 203 other commands", "The shell", "Familiar tools"]);
 }
 await page.selectOption("#op-category", "kind:operation");
-check("only the operations", await page.textContent("#op-count"), "506 of 706 commands");
+check("only the operations", await page.textContent("#op-count"), "506 of 709 commands");
 await page.selectOption("#op-category", "kind:command");
-check("only the other commands", await page.textContent("#op-count"), "200 of 706 commands");
+check("only the other commands", await page.textContent("#op-count"), "203 of 709 commands");
 await page.selectOption("#op-category", "group:shell");
-check("only the shell", await page.textContent("#op-count"), "54 of 706 commands");
+check("only the shell", await page.textContent("#op-count"), "54 of 709 commands");
 await page.selectOption("#op-category", "");
 await page.fill("#op-search", "grep");
 check("the search finds everyday commands", await page.evaluate(() => [...document.querySelectorAll("#op-list .op-use")].slice(0, 2).map((el) => el.dataset.cmd)), ["grep", "zgrep"]);
 await page.fill("#op-search", "no-such-thing-here");
-check("the search says when nothing fits", await page.textContent("#op-count"), "0 of 706 commands. Try another word.");
+check("the search says when nothing fits", await page.textContent("#op-count"), "0 of 709 commands. Try another word.");
 /* the search box and the command commands give the same answer */
 for (const word of ["base64", "shuf", "sum", "tab"]) {
     await page.fill("#op-search", word);
     const inPanel = await page.evaluate(() => ({ count: document.getElementById("op-count").textContent, names: [...document.querySelectorAll("#op-list .op-use")].map((el) => el.dataset.cmd).sort() }));
     const inTerminal = await page.evaluate(async (w) => { const r = await window.ctf.run("commands -n " + w); return r.out.split("\n").filter(Boolean).sort(); }, word);
-    check(`the panel and commands ${word} find the same commands`, [inPanel.names, inPanel.count], [inTerminal, `${inTerminal.length} of 706 commands`]);
+    check(`the panel and commands ${word} find the same commands`, [inPanel.names, inPanel.count], [inTerminal, `${inTerminal.length} of 709 commands`]);
 }
 await page.fill("#op-search", "xortool");
 await page.click("#op-list .op-use");
@@ -481,7 +481,7 @@ check("a click types an everyday command", await waitScreen(/xortool -h\n/), /\$
 await page.click("#op-list .op-help");
 check("Help works for an everyday command", await waitScreen(/man xortool\n/), /man xortool\n[\s\S]*guess the length and the bytes of a repeating XOR key/);
 await page.fill("#op-search", "rot13");
-check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 706 commands$/);
+check("the panel finds operations", await page.textContent("#op-count"), /^\d+ of 709 commands$/);
 await page.click("#op-list .op-use");
 await type("-s Uryyb\n");
 check("a click types the command", await waitScreen(/rot13 -s Uryyb\nHello/), /rot13 -s Uryyb\nHello/);
@@ -489,7 +489,7 @@ await page.click("#op-list .op-help");
 check("Help prints the manual", await waitScreen(/CyberChef operation, in /), /ROT13\n\s+CyberChef operation/);
 await page.selectOption("#op-category", "Hashing");
 await page.fill("#op-search", "");
-check("a category narrows the list", await page.textContent("#op-count"), /^\d\d of 706 commands$/);
+check("a category narrows the list", await page.textContent("#op-count"), /^\d\d of 709 commands$/);
 await shot("2-panel");
 
 /* editor, viewer, CyberChef link */

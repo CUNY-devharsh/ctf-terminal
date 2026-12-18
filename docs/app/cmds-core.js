@@ -7,6 +7,7 @@ import { UsageError, Failure, Stream, quote } from "./shell.js";
 import { FsError, VFS } from "./vfs.js";
 import { awkCommand } from "./awk.js";
 import { registerMoreCommands } from "./cmds-more.js";
+import { registerNetCommands } from "./cmds-net.js";
 import { floatBody } from "./awk-format.js";
 
 /** Read options the usual way: -a -b, -ab, -n 5, -n5, --long, --long=value.
@@ -2095,6 +2096,7 @@ export function registerCore(sh) {
 
     /* od, comm, join, split, numfmt and the other commands of cmds-more.js */
     registerMoreCommands(sh, { add, getopt, inputs, lines, makeRegex, ranges, strftime, unescape, IDS, ownerOf, groupOf });
+    registerNetCommands(sh, { getopt });
 }
 
 export { strftime, lines, makeRegex, unescape, inputs };

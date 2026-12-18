@@ -101,8 +101,14 @@ are in ~/samples. Edit a file with: edit FILE
 The shell knows pipes, > and < redirection, variables, $(command), for and
 while loops, if, functions, and Tab to complete names.
 
+The lab network: Kali and Parrot machines of Cyber Labs that run in other tabs
+of this browser are on a private network. ping, ifconfig and ip put this
+terminal on it too:
+    ifconfig                  the address of this terminal, 10.0.0.N
+    ping -c 3 machine1        three packets to lab machine 1
+
 Four commands contact a web address when you run them: curl, wget,
-http-request and dns-over-https. Nothing else uses the network.
+http-request and dns-over-https. Nothing else leaves this computer.
 `;
 
 export function registerChef(sh, registry, engine, host) {
@@ -243,7 +249,7 @@ export function registerChef(sh, registry, engine, host) {
             if (text !== "") io.out.write(text + "\n");
             const rich = /<(img|svg|canvas|table)\b/i.test(run.html);
             if (host.view) host.view(run.html, lastOp, rich);
-            if (rich) io.out.write(`${DIM}The viewer beside the terminal shows this result as CyberChef draws it.${OFF}\n`);
+            if (rich) io.out.write(`${DIM}${host.richNote || "The viewer beside the terminal shows this result as CyberChef draws it."}${OFF}\n`);
             return 0;
         }
         io.out.write(run.bytes);
@@ -495,7 +501,7 @@ export function registerChef(sh, registry, engine, host) {
         if (c.args[0] === "--json") { c.out(JSON.stringify(last.steps) + "\n"); return 0; }
         if (c.args[0] === "--chef") { c.out(recipeToChef(last.steps) + "\n"); return 0; }
         if (c.args[0] === "--command") { c.out(recipeToCommand(registry, last.steps) + "\n"); return 0; }
-        c.out(`${paint(c, BOLD, "As a command")}\n  ${recipeToCommand(registry, last.steps)}\n\n${paint(c, BOLD, "As CyberChef saves it")}\n${recipeToChef(last.steps).split("\n").map((line) => "  " + line).join("\n")}\n\nRun a saved recipe with: chef -r 'RECIPE'. Open this one in CyberChef with: cyberchef\n`);
+        c.out(`${paint(c, BOLD, "As a command")}\n  ${recipeToCommand(registry, last.steps)}\n\n${paint(c, BOLD, "As CyberChef saves it")}\n${recipeToChef(last.steps).split("\n").map((line) => "  " + line).join("\n")}\n\nRun a saved recipe with: chef -r 'RECIPE'. ${host.openHint ? host.openHint() : "Open this one in CyberChef with: cyberchef"}\n`);
         return 0;
     }, { summary: "show the last recipe, as a command and as CyberChef saves it", group: "chef-tools" });
 

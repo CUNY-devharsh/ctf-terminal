@@ -9,8 +9,9 @@ import TEXT from "./man-text.js";
 import TOOLS from "./man-tools.js";
 import SHELL from "./man-shell.js";
 import MORE from "./man-more.js";
+import NET from "./man-net.js";
 
-export const PAGES = { ...FILES, ...TEXT, ...TOOLS, ...SHELL, ...MORE };
+export const PAGES = { ...FILES, ...TEXT, ...TOOLS, ...SHELL, ...MORE, ...NET };
 
 /** The page of a command. A page with "same" is another name for a command and takes the rest of that page. */
 export function pageOf(name) {

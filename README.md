@@ -77,6 +77,8 @@ docs/lab/runner.js        runs a call with the code of docs/app/, with an empty 
 docs/lab/cyberchef        the command in the machine, in Perl. The images of the 64-bit machines hold a copy, and the page of the 32-bit machine puts it in
 ```
 
+A machine reaches the page through a folder that both can read and write. The 64-bit machines share a folder with their page, and the page of the 32-bit Kali reads the files of the machine through its emulator. A page can also bring that folder itself, as `window.labMachine.folderLink` with the four functions `list`, `read`, `write` and `remove` that `bridge.js` describes. The Metasploitable 2 machine does: its old kernel cannot share a folder with the page, so a small program in the machine carries the files over a serial port ([metasploitable-in-browser](https://github.com/CUNY-devharsh/metasploitable-in-browser)).
+
 In a lab machine:
 
 ```

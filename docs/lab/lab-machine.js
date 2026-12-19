@@ -15,7 +15,11 @@
    labs in the home folder is /share on the page. The 32-bit machine (v86) keeps
    all its files where the page can reach them through the emulator. That
    machine was built before this command existed, so the page also puts the
-   command into it: at the start, and again when a saved machine is loaded. */
+   command into it: at the start, and again when a saved machine is loaded.
+
+   A page can also bring the folder itself: window.labMachine.folderLink, with
+   list, read, write and remove as bridge.js describes them. The Metasploitable
+   machine does, because its folder travels over a serial port. */
 
 import { startBridge } from "./bridge.js";
 
@@ -88,7 +92,8 @@ async function keepInstalled(lm, bridge) {
         await sleep(500);
     }
     const lm = window.labMachine;
-    if (lm.instance) window.labCyberchef = startBridge(sharedFolder(lm));
+    if (lm.folderLink) window.labCyberchef = startBridge(lm.folderLink);
+    else if (lm.instance) window.labCyberchef = startBridge(sharedFolder(lm));
     else if (lm.emulator && lm.control) {
         window.labCyberchef = startBridge(emulatorFolder(lm));
         keepInstalled(lm, window.labCyberchef).catch(() => {});

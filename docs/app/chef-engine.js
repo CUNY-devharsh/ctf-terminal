@@ -12,14 +12,30 @@ export const DISH = { BYTE_ARRAY: 0, STRING: 1, NUMBER: 2, HTML: 3, ARRAY_BUFFER
    from a blob address, and some operations build the addresses of the files
    they load in a way that only works there. So the worker starts the same way
    here. The lines also report a request that fails inside CyberChef without an
-   answer, so the terminal never waits forever. */
+   answer, so the terminal never waits forever.
+
+   And they set a limit (LIMIT_MB) for the size of one byte array. An operation that
+   gets the wrong kind of input can loop and double its result without end: Raw
+   Inflate does, on data that was never deflated. A browser gives up only after
+   gigabytes, and the tab can die first. With the limit the operation ends in
+   a few seconds and says why. */
+export const LIMIT_MB = 512;
 const bootCode = (base, first = "") => `self.addEventListener("unhandledrejection", (event) => {
     const reason = event.reason;
     self.postMessage({ action: "workerFailure", data: { error: String(reason && reason.message ? reason.message : reason) } });
 });
+self.Uint8Array = new Proxy(self.Uint8Array, { construct(target, args, newTarget) {
+    if (typeof args[0] === "number" && args[0] > ${LIMIT_MB * 1048576}) throw new RangeError("the result grew past ${LIMIT_MB} MB. The input is probably not what this operation expects.");
+    return Reflect.construct(target, args, newTarget);
+} });
 ${first}
 importScripts(${JSON.stringify(base + "/ChefWorker.js")});
 `;
+
+/* Firefox tells the file and the line of an error, and CyberChef then puts them
+   before the message: "Raw Inflate - Error in ADDRESS on line 2.<br><br>Message: TEXT".
+   The terminal says "Raw Inflate - TEXT", as in the other browsers. */
+const plainError = (text) => text.replace(/ - \w+ in \S+ on line \d+\.(?:<br>|\n){2}Message: /, " - ");
 
 export class ChefEngine {
     /** `base` is the address of the cyberchef folder, without a slash at the end.
@@ -112,7 +128,7 @@ export class ChefEngine {
         const input = bytes.slice().buffer;
         const id = this.nextId++;
         const data = await this.request("bake", { action: "bake", data: { input, recipeConfig: steps, options: {}, progress: 0, step: false, id } }, [input]);
-        const out = { dish: data.dish, type: data.type, error: data.error ? String(data.error.displayStr || data.error) : null, progress: data.progress, duration: data.duration, html: null, bytes: null };
+        const out = { dish: data.dish, type: data.type, error: data.error ? plainError(String(data.error.displayStr || data.error)) : null, progress: data.progress, duration: data.duration, html: null, bytes: null };
         if (data.type === "html") out.html = String(data.result);
         else if (typeof data.result === "string") out.bytes = new TextEncoder().encode(data.result);
         else if (data.result instanceof ArrayBuffer) out.bytes = new Uint8Array(data.result);

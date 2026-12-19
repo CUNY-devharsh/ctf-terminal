@@ -161,7 +161,8 @@ async function boot() {
     sh.aliases.set("ll", "ls -l");
     sh.aliases.set("la", "ls -A");
     sh.aliases.set("l", "ls -CF");
-    term.onInterrupt = () => { sh.interrupt(); engine.cancel(); };
+    let interrupts = 0;         /* counts Ctrl+C, for what waits on the browser and not on the shell */
+    term.onInterrupt = () => { interrupts++; sh.interrupt(); engine.cancel(); };
 
     /* ---------------------------------------------- commands of the page */
     const page = (name, summary, run) => sh.register(name, run, { summary, group: "page" });
@@ -184,15 +185,30 @@ async function boot() {
         }
         return names;
     };
-    /* The file dialog of the browser: for files, or for one folder with all that is in it. */
+    /* The file dialog of the browser: for files, or for one folder with all that is in it.
+       Every call has an input of its own, so nothing of an earlier dialog is left over.
+       Ctrl+C ends the wait with no files: a browser may not open its dialog, or may not
+       say that it was closed, and then no event comes. */
     const pickFiles = (folder = false) => new Promise((resolve) => {
-        const input = $("file-input");
-        input.value = "";
+        const input = document.createElement("input");
+        input.type = "file";
+        input.hidden = true;
         input.webkitdirectory = folder;
         input.multiple = !folder;
-        const done = () => { input.removeEventListener("change", done); input.removeEventListener("cancel", done); input.webkitdirectory = false; input.multiple = true; resolve([...input.files]); };
-        input.addEventListener("change", done);
-        input.addEventListener("cancel", done);
+        document.body.appendChild(input);
+        const at = interrupts;
+        let over = false;
+        const done = (stopped) => {
+            if (over) return;
+            over = true;
+            clearInterval(watch);
+            const files = stopped ? [] : [...input.files];
+            input.remove();
+            resolve(files);
+        };
+        input.addEventListener("change", () => done(false));
+        input.addEventListener("cancel", () => done(false));
+        const watch = setInterval(() => { if (interrupts !== at) done(true); }, 100);
         input.click();
     });
     /* A folder leaves the terminal as one zip file, made by the zip command. */
@@ -210,7 +226,9 @@ async function boot() {
     };
     page("upload", "send files from your computer to this folder; upload -r sends a whole folder", async (c) => {
         const { o } = getopt(c.args, "r", "", { recursive: "r" });
-        const names = await takeFiles(await pickFiles(!!o.r), sh.cwd);
+        const picked = await pickFiles(!!o.r);
+        sh.check();
+        const names = await takeFiles(picked, sh.cwd);
         if (!names.length) { c.err(`upload: no ${o.r ? "folder" : "file"} was chosen\n`); return 1; }
         c.out(names.map((name) => `received ${name}\n`).join(""));
         return 0;
@@ -272,6 +290,7 @@ async function boot() {
             if (fromComputer.length !== sources.length) { c.err("scp: name either files of your computer or files of this terminal before the target, not both.\n"); return 1; }
             const dest = c.path(target);
             const files = await pickFiles(!!o.r);
+            sh.check();
             if (!files.length) { c.err(`scp: no ${o.r ? "folder" : "file"} was chosen\n`); return 1; }
             if (!fs.isDir(dest)) {
                 if (o.r || files.length > 1) { c.err(`scp: ${target}: Not a directory\n`); return 1; }

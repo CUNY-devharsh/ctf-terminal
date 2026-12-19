@@ -298,6 +298,12 @@ watching = false;
     check("stopped operation status", r.status, 130);
     check("stopped quickly", Date.now() - t0 < 8000, true);
     check("works after a stop", await out("from-base64 -s aGVsbG8="), "hello");
+    /* Raw Inflate on data that was never deflated doubles its result without end. The limit for one byte array ends it. */
+    const t1 = Date.now();
+    const grown = await run("echo 48656c6c6f2c20576f726c6421 | raw-inflate");
+    check("a result that grows without end is stopped at 512 MB", [grown.err, Date.now() - t1 < 40000], ["raw-inflate: Raw Inflate - the result grew past 512 MB. The input is probably not what this operation expects.\n", true]);
+    check("an error of CyberChef reads the same in every browser", (await run("echo 'Hello, World! 123' | raw-inflate")).err, "raw-inflate: Raw Inflate - input buffer is broken\n");
+    check("works after the limit", await out("from-base64 -s aGVsbG8="), "hello");
 }
 
 /* ------------------------------------------- every operation, one time */
@@ -525,10 +531,21 @@ check("the CyberChef link carries the recipe", link, /CyberChef_v[\d.]+\.html#re
     await gui.close();
 }
 
+/* Files for the file dialog of the browser. In Chrome, Edge and WebKit the test tool
+   answers the dialog. In Firefox the tool closes the dialog first, and the page rightly
+   takes that as no file chosen. So there the dialog is left alone and the files go to
+   the input that the page made for it. `open` does what opens the dialog. */
+const FIREFOX = process.env.BROWSER === "firefox";
+const fileInput = async () => { const input = page.locator("input[type=file]").last(); await input.waitFor({ state: "attached", timeout: 30000 }); return input; };
+const giveFiles = async (open, files) => {
+    if (FIREFOX) { await open(); await (await fileInput()).setInputFiles(files); return; }
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), open()]);
+    await chooser.setFiles(files);
+};
+
 /* a file from the computer */
 {
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#btn-send")]);
-    await chooser.setFiles({ name: "from-computer.txt", mimeType: "text/plain", buffer: Buffer.from("c2VudCBmcm9tIHRoZSBjb21wdXRlcg==") });
+    await giveFiles(() => page.click("#btn-send"), { name: "from-computer.txt", mimeType: "text/plain", buffer: Buffer.from("c2VudCBmcm9tIHRoZSBjb21wdXRlcg==") });
     await page.waitForFunction(() => /Received from-computer\.txt/.test(document.getElementById("note").textContent));
     check("Send a file", await out("from-base64 < from-computer.txt"), "sent from the computer");
     const [download] = await Promise.all([page.waitForEvent("download"), run("download notes.txt")]);
@@ -549,9 +566,15 @@ check("the CyberChef link carries the recipe", link, /CyberChef_v[\d.]+\.html#re
     /* the browser opens its file chooser only for a key press or a click of a person, so this command is typed */
     await page.click("#terminal");
     await type("clear\n");
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), type("mkdir -p inbox; scp computer:report.txt inbox\n")]);
-    await chooser.setFiles([{ name: "report.txt", mimeType: "text/plain", buffer: Buffer.from("from the computer by scp\n") }, { name: "data.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) }]);
+    await giveFiles(() => type("mkdir -p inbox; scp computer:report.txt inbox\n"), [{ name: "report.txt", mimeType: "text/plain", buffer: Buffer.from("from the computer by scp\n") }, { name: "data.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) }]);
     check("scp computer: FOLDER brings files in", [/report\.txt +100% +\d+/.test(await waitScreen(/data\.bin +100%/, 8000)), await out("cat inbox/report.txt; wc -c < inbox/data.bin")], [true, "from the computer by scp\n4\n"]);
+    /* Ctrl+C ends the wait for the file dialog. Here the dialog is never answered, as when a browser does not open it. */
+    await type("clear\n");
+    if (FIREFOX) { await type("upload\n"); await fileInput(); }
+    else await Promise.all([page.waitForEvent("filechooser"), type("upload\n")]);
+    await page.keyboard.press("Control+c");
+    await page.waitForFunction(() => !document.querySelector("input[type=file]"), null, { timeout: 5000 }).catch(() => {});
+    check("Ctrl+C ends the wait for the file dialog", [await page.locator("input[type=file]").count(), await page.evaluate(() => window.ctf.sh.status)], [0, 130]);
     const far = await run("scp kali@10.0.0.5:/etc/passwd .");
     check("scp says why it cannot reach another machine", [far.status, far.err.split("\n")[0]], [255, "scp: cannot reach kali@10.0.0.5: a web page cannot open a connection to another machine, so there is no SSH here."]);
     check("scp between two paths of the terminal copies", await out("scp notes.txt inbox/copy.txt; cat inbox/copy.txt | head -1; rm -r inbox"), "first note\n");
@@ -601,17 +624,26 @@ check("the CyberChef link carries the recipe", link, /CyberChef_v[\d.]+\.html#re
 
 /* copy and paste with the keyboard */
 {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    /* Chrome and Edge ask for leave to read the clipboard. Firefox runs with the setting that lets a test read it, and WebKit needs neither. */
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
     await page.click("#terminal");
     await type("clear\n");
-    await page.evaluate(() => navigator.clipboard.writeText("echo pasted-$((40+2))"));
+    try { await page.evaluate(() => navigator.clipboard.writeText("echo pasted-$((40+2))")); }
+    catch (e) {
+        /* WebKit lets a page write to the clipboard only while a person clicks */
+        await page.evaluate(() => { document.addEventListener("click", () => { window.wrote = navigator.clipboard.writeText("echo pasted-$((40+2))").then(() => true, (error) => String(error)); }, { once: true, capture: true }); });
+        await page.click("#terminal");
+        check("the test could fill the clipboard", await page.evaluate(() => window.wrote), true);
+    }
     await page.keyboard.press("Control+v");
     await page.keyboard.press("Enter");
     check("Ctrl+V pastes", await waitScreen(/pasted-42\n/), /echo pasted-\$\(\(40\+2\)\)\npasted-42\n/);
-    await page.evaluate(() => { window.ctf.selectAll(); });
+    /* what the copy puts on the clipboard is read from the copy itself where a page may not read the clipboard (WebKit) */
+    await page.evaluate(() => { window.ctf.selectAll(); window.copied = null; document.addEventListener("copy", (event) => { window.copied = event.clipboardData.getData("text/plain"); }, { once: true }); });
     await page.keyboard.press("Control+c");
     await page.waitForTimeout(300);
-    check("Ctrl+C copies the selection", await page.evaluate(() => navigator.clipboard.readText()), /pasted-42/);
+    const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+    check("Ctrl+C copies the selection", clip === null ? await page.evaluate(() => window.copied) : clip, /pasted-42/);
     await type("echo still-here\n");
     check("and the terminal goes on", await waitScreen(/still-here\n/), /still-here\n/);
 }
@@ -626,7 +658,8 @@ check("history is kept", await page.evaluate(() => window.ctf.term.history.inclu
 
 /* a narrow screen */
 await page.setViewportSize({ width: 390, height: 800 });
-await page.waitForTimeout(400);
+/* the terminal fits itself within a tenth of a second as a rule, and now and then takes most of a second */
+await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth + 1, null, { timeout: 3000 }).catch(() => {});
 check("no sideways scroll on a phone", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
 await shot("4-phone");
 await page.setViewportSize({ width: 1440, height: 900 });

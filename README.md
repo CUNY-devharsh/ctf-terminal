@@ -160,7 +160,7 @@ node tools/test/gui-defaults.test.mjs SITE
 - `lab-client.test.mjs`: the `cyberchef` command of the machines (`docs/lab/cyberchef`) with the page side. The real command runs on the test computer, and a folder there stands for the folder that a machine shares with its page. Pipes, files in and out, every byte value, three megabytes, a screen, a loop, many calls at once, Ctrl+C, a page that is gone, and the setup that makes the links for the operation names. Needs perl and `script`.
 - `net.test.mjs`: the lab network, in Chrome. Two tabs hold a terminal each and a third tab plays a lab machine that speaks in raw Ethernet frames: who has which address, ping in both directions, a refused connection, Ctrl+C, the machine numbers.
 
-The browser tests use the Chrome on the computer through `playwright-core`. Install the test tools with `npm ci` in `tools/`. Both browser tests also take a web address in place of the folder, to test the published site:
+The browser tests use the Chrome on the computer through `playwright-core`. Install the test tools with `npm ci` in `tools/`. `BROWSER=firefox`, `BROWSER=webkit` or `BROWSER=msedge` before the command runs a browser test in another browser, when playwright has that browser installed. Both browser tests also take a web address in place of the folder, to test the published site:
 
 ```
 node tools/test/browser.test.mjs https://cuny-devharsh.github.io/ctf-terminal/
@@ -198,7 +198,16 @@ On December 18, 2026, after the release, on the published sites in Chrome 153 on
 - The terminal on the lab network with the published Kali 32-bit and Kali 64-bit passed 15 of 15 checks.
 - The `cyberchef` command passed 21 of 21 checks in the terminal of the published Kali 32-bit, Kali 64-bit and Parrot OS. One call took 0.4 to 0.7 seconds on Kali 32-bit, 1.7 to 2.0 seconds on Kali 64-bit and 2.0 to 2.2 seconds on Parrot OS.
 
-Not tested: Firefox, Safari and Edge.
+On December 19, 2026, in Firefox 159, in WebKit 27.2 (the engine of Safari, in its build for Linux), in Edge 159 and again in Chrome 153, all on Linux, on a fresh build of the site:
+
+- `browser.test.mjs` passed 228 of 228 checks in each of the four browsers, `net.test.mjs` 38 of 38 and `lab.test.mjs` 195 of 195. All the other tests passed again in Chrome. Four checks of `browser.test.mjs` are new, for the faults below.
+- A fault found in Firefox and WebKit, and mended. Raw Inflate on data that was never deflated doubles its result without end. Chrome gave up after ten seconds and several gigabytes. Firefox and WebKit used up the memory of the test computer and the page died. One byte array of an operation may now hold 512 MB at most. The operation ends after a few seconds and says why.
+- A fault mended: a command that waited for the file dialog of the browser (`upload`, `scp computer:`) could not be stopped when no dialog came. Ctrl+C now ends the wait.
+- In Firefox an error of CyberChef named the file and the line of its code before the message. The terminal now prints the message alone, as in the other browsers.
+- The phone width check sometimes failed because the terminal now and then takes most of a second to fit itself to a new width. The check now waits for the fit.
+- On the published sites, in the version of December 18: the `cyberchef` command passed 21 of 21 checks in the terminal of Kali 32-bit in Firefox, WebKit and Edge. The terminal on the lab network with Kali 32-bit and Kali 64-bit passed 15 of 15 in Firefox and in Edge, and 14 of 15 in WebKit, where the page of the 64-bit Kali wrote one complaint to the console. The README of cyber-labs says how the 64-bit machines fare in Firefox and WebKit.
+
+Not tested: Safari itself on a Mac or a phone (WebKit on Linux is its engine, not the same program), and the real file dialog of any browser (the test tool answers it).
 
 ## Where the everyday commands differ from Linux
 
@@ -213,7 +222,7 @@ Not tested: Firefox, Safari and Edge.
 - `tsort` may name the circles of its input in another order than the real one when there are several. `fmt` follows the rules of the real one and gave the same line breaks on every text it was tried on, but it is another program, so a rare paragraph may break at another word.
 - A switch that cannot change anything here is still accepted, and the manual page of the command lists it under "accepted, with no effect here" with the reason.
 
-Not tested: Firefox, Safari, phones (only the layout at phone width was checked), and screen readers.
+Not tested: Safari itself, phones (only the layout at phone width was checked), and screen readers. Firefox, Edge and WebKit, the engine of Safari, were tested on Linux: see What was tested.
 
 ## Known limits
 
@@ -222,9 +231,10 @@ Not tested: Firefox, Safari, phones (only the layout at phone width was checked)
 - `factor` gives up after ten seconds on a number whose prime factors are all large, and says what is left.
 - CyberChef turns a text result into bytes by its own rule: one byte for each letter when all letters fit in one byte, UTF-8 otherwise. The screen shows both the right way. A file made with `>` holds the bytes CyberChef gave.
 - A few operations can run for a very long time on some inputs, as they do in CyberChef. Ctrl+C stops them.
+- One byte array of an operation holds 512 MB at most. An operation that asks for more stops and says so. This keeps an operation with the wrong kind of input from using up the memory of the computer.
 - `curl` and `wget` can fetch only what the browser allows a page to fetch from another site.
 - On the lab network the terminal answers ping and sends pings, and that is all. A packet larger than 1,472 bytes of data is not sent, and one that arrives in pieces is not put together.
-- `ping` works between tabs of one browser on one computer. It needs Web Locks and BroadcastChannel in the browser. Only Chrome was tested.
+- `ping` works between tabs of one browser on one computer. It needs Web Locks and BroadcastChannel in the browser. Chrome, Edge, Firefox and WebKit were tested.
 - A private window forgets the files when it closes.
 
 ## License

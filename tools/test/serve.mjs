@@ -33,5 +33,9 @@ export async function serve(site) {
 
 /** Start Chrome. CHROME_PATH chooses the program, else the installed Chrome is used. */
 export async function launch(chromium) {
+    /* BROWSER=firefox|webkit|msedge runs the same tests in another browser */
+    const which = process.env.BROWSER;
+    if (which === "firefox" || which === "webkit") { const pw = await import("playwright-core"); return pw[which].launch({ headless: !process.env.HEADED, firefoxUserPrefs: which === "firefox" ? { "dom.events.testing.asyncClipboard": true } : undefined }); }
+    if (which === "msedge") return chromium.launch({ channel: "msedge", args: ["--no-sandbox"] });
     return chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, channel: process.env.CHROME_PATH ? undefined : "chrome", args: ["--no-sandbox"] });
 }

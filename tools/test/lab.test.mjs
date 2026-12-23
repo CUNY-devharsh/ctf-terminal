@@ -242,9 +242,14 @@ const same = async (what, words, options = {}, ctfWords = null) => {
             if (!b) { window.t.runner.stop(); rows.push({ slug: op.slug, bad: "slow in the runner only" }); continue; }
             const same = (x, y) => x.status === y.status && x.err === y.err && x.outBytes.length === y.outBytes.length && x.outBytes.every((v, i) => v === y.outBytes[i]);
             if (same(a, b)) { rows.push({ slug: op.slug, status: a.status }); continue; }
-            /* An operation that answers differently each time (random numbers, the time) cannot be compared. */
-            const again = await limit(window.t.ctf(["chef", op.slug], { stdin: sample }));
-            if (again && !same(a, again) && a.status === b.status) { rows.push({ slug: op.slug, status: a.status, changing: true }); continue; }
+            /* An operation that answers differently each time (random numbers, the time) cannot be compared.
+               One more try is not enough to see that: Numberwang picks one of a few sentences, and two picks can be the same. */
+            let changing = false;
+            for (let tries = 0; tries < 8 && !changing; tries++) {
+                const again = await limit(window.t.ctf(["chef", op.slug], { stdin: sample }));
+                if (again && !same(a, again)) changing = true;
+            }
+            if (changing && a.status === b.status) { rows.push({ slug: op.slug, status: a.status, changing: true }); continue; }
             rows.push({ slug: op.slug, bad: `status ${a.status} and ${b.status}; output ${JSON.stringify(a.out.slice(0, 80))} and ${JSON.stringify(b.out.slice(0, 80))}; messages ${JSON.stringify(a.err.slice(0, 120))} and ${JSON.stringify(b.err.slice(0, 120))}` });
         }
         return rows;

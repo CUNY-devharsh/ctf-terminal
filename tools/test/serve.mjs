@@ -13,12 +13,14 @@ const TYPES = {
 };
 
 /** Start the server. Gives { base, close }. A web address in place of a
-    folder tests the site that is already published there. */
-export async function serve(site) {
+    folder tests the site that is already published there. `pages` adds
+    pages of a test to the same origin: { "/path/": "<html>…" }. */
+export async function serve(site, pages = {}) {
     if (/^https?:\/\//.test(site)) return { base: site.endsWith("/") ? site : site + "/", close() {} };
     const server = http.createServer(async (req, res) => {
         try {
             let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+            if (pages[path]) { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(pages[path]); return; }
             if (!path.startsWith(PREFIX)) { res.writeHead(404).end("not found"); return; }
             path = normalize(path.slice(PREFIX.length));
             if (path.startsWith("..")) { res.writeHead(403).end(); return; }

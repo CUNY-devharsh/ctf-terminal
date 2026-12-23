@@ -61,6 +61,14 @@ jobs:
           node tools/test/lab.test.mjs "$GITHUB_WORKSPACE/site"
           node tools/test/lab-client.test.mjs "$GITHUB_WORKSPACE/site"
           node tools/test/net.test.mjs "$GITHUB_WORKSPACE/site"
+      - name: Test the lab browser and its TCP connections against the network code of Linux
+        # New on December 23, 2026, and until then run only on a test computer as root. The step needs a tap
+        # device (sudo), which this runner should allow. Until it has passed here once, a failure of this
+        # step is shown in the run but does not hold the site back. Remove the next line after that.
+        continue-on-error: true
+        run: |
+          node tools/test/tcp.test.mjs
+          node tools/test/web.test.mjs "$GITHUB_WORKSPACE/site"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -64,7 +64,34 @@ ping -c 3 machine1       three packets to lab machine 1
 ip neigh                 the machines this terminal has heard from
 ```
 
-From a lab machine, `ping machineN` reaches the terminal. A connection to it is refused at once, and a port scan finds every port closed. `docs/app/net.js` is the whole of it: ARP, ping in both directions, and a refusal for everything else.
+From a lab machine, `ping machineN` reaches the terminal. A connection to it is refused at once, and a port scan finds every port closed. `docs/app/net.js` is the whole of it: ARP, ping in both directions, a refusal for every connection that comes in, and TCP connections that go out, which the lab browser uses.
+
+## The lab browser
+
+The address bar of your browser cannot reach the lab network: it exists only between the tabs. The lab browser can. It is a page of this site, at `web/`, that opens the web pages of a lab machine: DVWA, Mutillidae, phpMyAdmin and TWiki on Metasploitable 2, or the practice web target of a Kali or Parrot machine.
+
+1. Open the lab machine in a tab and leave it open.
+2. Open the lab browser in another tab of the same browser. It lists the machines that are open, with buttons for their web pages.
+3. Press a button, or type an address such as `10.0.0.2` or `10.0.0.2:8180/admin/`.
+
+Links, forms, sign-in with cookies, scripts, style sheets, images, downloads, Back and Forward work as in a browser. An address after `#` opens at once: `web/#10.0.0.2/dvwa/`.
+
+How it works:
+
+- The page joins the lab network as one more machine, named Lab browser in the lists of the other pages.
+- `docs/app/net.js` opens a TCP connection to the machine: the three steps of the start, data both ways with acknowledgements, sending again after a second of silence, and the end from either side. It is a client only, with no congestion control, for a network that loses nothing.
+- `docs/web/http.js` sends one HTTP/1.1 request on each connection and reads the whole answer, also when it comes in pieces or without a length.
+- The pages show in a frame. The frame asks this site for addresses like `web/go/NAME/10.0.0.2:80/dvwa/login.php`, where NAME is the lab browser tab. A service worker (`docs/web/sw.js`) catches each request of the frame and hands it to the page, which fetches the real thing from the machine. A request of a framed page for an address that starts with `/` is caught the same way.
+- The page puts the long prefix before the links and form targets that start with `/` (`rewriteHtml` in `docs/web/web.js`), and a small script in each framed page does the same for links and forms that a script makes (`docs/web/inject.js`). A frame that still ends up outside is brought back.
+- Cookies that the machine sets are kept by the page and sent back to the same machine. A cookie that is not marked HttpOnly is also given to the scripts of the framed page.
+
+What it does not do:
+
+- No `https` addresses: there is no TLS in it.
+- No WebSockets. A page that can fall back to plain requests does so. Juice Shop, tried on a test computer, loads and works that way.
+- No answer in a stream: the page gets an answer when all of it has arrived.
+- The framed pages run as a part of this site. They are practice targets with flaws on purpose, and a script on such a page can read what this site keeps in the browser. Keep nothing private in the lab pages.
+- Tools in a lab machine do not go through it. `curl`, `sqlmap` and `nikto` in a Kali tab reach the web pages of another machine on their own.
 
 ## The cyberchef command of the lab machines
 
@@ -147,7 +174,14 @@ node tools/test/manual.test.mjs
 node tools/test/chef-ops.test.mjs SITE/cyberchef/OperationConfig.json SITE/cyberchef/Categories.json
 node tools/test/browser.test.mjs SITE
 node tools/test/gui-defaults.test.mjs SITE
+node tools/test/lab.test.mjs SITE
+node tools/test/lab-client.test.mjs SITE
+node tools/test/net.test.mjs SITE
+node tools/test/tcp.test.mjs
+node tools/test/web.test.mjs SITE
 ```
+
+`tcp.test.mjs` and `web.test.mjs` need Linux with root or `sudo` without a password, `python3` and the `ip` command, for the tap device. Where that is missing they say that they were skipped.
 
 - `shell.test.mjs`: the shell and the everyday commands, 260 checks. 64 of them are `ls` with its switches.
 - `awk.test.mjs`: awk, 206 checks.
@@ -160,6 +194,8 @@ node tools/test/gui-defaults.test.mjs SITE
 - `gui-defaults.test.mjs`: asks the CyberChef page for the starting option values of every operation and compares them with the terminal's.
 - `lab.test.mjs`: the runner that serves the lab machines (`docs/lab/runner.js`), in Chrome. Each case runs in the runner and in the terminal, and the two answers must be the same: output, messages, exit status and files written. Then every operation runs once in both. It also checks that the network operations are refused, that the CyberChef of the machines cannot load from another site, and that a call can be stopped.
 - `lab-client.test.mjs`: the `cyberchef` command of the machines (`docs/lab/cyberchef`) with the page side. The real command runs on the test computer, and a folder there stands for the folder that a machine shares with its page. Pipes, files in and out, every byte value, three megabytes, a screen, a loop, many calls at once, Ctrl+C, a page that is gone, and the setup that makes the links for the operation names. Needs perl and `script`.
+- `tcp.test.mjs`: the TCP connections of `docs/app/net.js` and the HTTP client of the lab browser, 17 checks, in Node, against the network code of Linux itself. `tools/test/tap/lan.mjs` gives the test computer a tap device with the address 10.0.0.1 and a small web server on it. The code under test is 10.0.0.9 and sees the same Ethernet frames that it would see between tabs. 2 MiB down and 700 KB up arrive whole, an answer in pieces, an answer without a length, 12 requests at a time, a refused port, an address that no machine has, and no connection left open.
+- `web.test.mjs`: the lab browser in Chrome, 29 checks, against the same web server. A bridge page carries the frames between the tap device and the tabs. Links of every kind, forms with GET and POST, a sign-in with a redirect and cookies, `fetch` and `XMLHttpRequest` with addresses that start with `/`, a form that a script builds, a script that sets `location`, a page that refreshes itself, a page that forbids frames, the machine's own 404 page, a port with no server, an address that no machine has, and 2 MiB through the service worker.
 - `net.test.mjs`: the lab network, in Chrome. Two tabs hold a terminal each and a third tab plays a lab machine that speaks in raw Ethernet frames: who has which address, ping in both directions, a refused connection, Ctrl+C, the machine numbers.
 
 The browser tests use the Chrome on the computer through `playwright-core`. Install the test tools with `npm ci` in `tools/`. `BROWSER=firefox`, `BROWSER=webkit` or `BROWSER=msedge` before the command runs a browser test in another browser, when playwright has that browser installed. Both browser tests also take a web address in place of the folder, to test the published site:

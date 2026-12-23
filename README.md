@@ -246,6 +246,13 @@ On December 19, 2026, in Firefox 159, in WebKit 27.2 (the engine of Safari, in i
 - On the published sites, in the version of December 18: the `cyberchef` command passed 21 of 21 checks in the terminal of Kali 32-bit in Firefox, WebKit and Edge. The terminal on the lab network with Kali 32-bit and Kali 64-bit passed 15 of 15 in Firefox and in Edge, and 14 of 15 in WebKit, where the page of the 64-bit Kali wrote one complaint to the console. After that page was mended it was 15 of 15. The README of cyber-labs says how the 64-bit machines fare in Firefox and WebKit.
 - After these changes were published, on the published site: `browser.test.mjs` passed 228 of 228 checks in Chrome, in Firefox, in WebKit and in Edge.
 
+On December 23, 2026, in Chrome 159 on Linux, for the lab browser:
+
+- On a fresh build of the site every test passed: `shell.test.mjs` 260, `awk.test.mjs` 206, `extra.test.mjs` 41, `more.test.mjs` 84, `gnu.test.mjs` 1,157, `manual.test.mjs` 3,770, `chef-ops.test.mjs` 52, `browser.test.mjs` 228, `net.test.mjs` 38, `lab.test.mjs` 195, and the two new ones, `tcp.test.mjs` 17 and `web.test.mjs` 29.
+- The workflow on GitHub passed in its first run with the lab browser. Its new step ran `tcp.test.mjs` and `web.test.mjs` with a tap device on the runner, in 25 seconds.
+- On the published sites: the lab browser against the published Metasploitable 2 passed 17 of 17 checks in 35 seconds (start page, DVWA with its sign-in, a redirect, cookies and a form, Mutillidae, phpMyAdmin, TWiki, Tomcat on port 8180, Back, and all 51 requests answered). Against the published Juice Shop it showed the page of the shop after 11 seconds and its products after 16 seconds, and listed and searched them, in the 20 checks of that repository's site test.
+- The lab browser was not tested in Firefox, Edge or Safari.
+
 Not tested: Safari itself on a Mac or a phone (WebKit on Linux is its engine, not the same program), and the real file dialog of any browser (the test tool answers it).
 
 ## Where the everyday commands differ from Linux
